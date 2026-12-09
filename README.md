@@ -13,6 +13,24 @@ Both run the same pure code in `core/`.
 
 This app was built with AI coding tools under the developer's direction. The licence is MIT.
 
+## What it looks like
+
+Three frames from Even's glasses simulator, on the recorded San Francisco answer. The lens is 576 x 288 pixels and shows green light on clear glass; here the frames stand on black.
+
+**The radar and the nearest rides.** You are the cross in the middle, north is up. Each dot is a vehicle, drawn where the timetable and its reported delay put it, on a dim line: its path between two stops. A hollow dot has no live delay. The four nearest are named beside it with their distance and where they go.
+
+![The radar at Powell and Market with a 500 m circle, 16 vehicles, and the four nearest listed](docs/radar-and-list.png)
+
+**One ride.** Scroll to pick a vehicle and tap: its line and kind, its next stops, how late it is, and where it is from you.
+
+![Line N, a tram: its next two stops, 2 minutes late, about 170 m north-east](docs/one-ride.png)
+
+**A wider circle.** Where few vehicles are near, the circle widens by itself, here to 1 km.
+
+![The radar at Geary and Leavenworth with a 1 km circle and 46 vehicles](docs/wider-circle.png)
+
+The word RECORDED stays on the lens for as long as the app replays the recorded answer.
+
 ## Run it
 
 You need [Node](https://nodejs.org) and [Bun](https://bun.sh). From the repository's folder:
