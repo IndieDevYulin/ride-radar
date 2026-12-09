@@ -1,0 +1,185 @@
+// live — the second source behind the seam (src/source.ts): Transitous "map/trips" around the wearer's position.
+//
+// NOT IN 0.1.0. This file is written and tested against the recorded answer only (test/live.test.ts). No request
+// has been made with it, by anyone or anything: Transitous is run by volunteers, and its terms come first (README,
+// "Before a live mode"). Three things keep it from running:
+//   1. src/config.ts SOURCE is 'recorded', and the build then leaves this file out of the app (test/build.test.ts);
+//   2. CONTACT is empty, and without a website to name step() asks nothing;
+//   3. app.json declares no network permission, so the Even app would block the request on the phone.
+//
+// HOW IT ASKS (Transitous's usage page, https://transitous.org/api/, read 2026-12-08: it counts more than 720 requests
+// in 24 hours as many, and names automated requests and many users as what loads the service)
+//   - one answer covers WINDOW_SEC of timetable, so the dots move from it without another request;
+//   - a new answer is asked only when the last one is ASK_AGAIN_SEC old, or the wearer has left the middle of the
+//     area it covers;
+//   - never two requests closer than GAP_SEC, whatever the reason: a wearer who moves fast, a request that failed
+//     (the waits then double), a page that woke. That is the worst case: WORST_PER_HOUR requests an hour for one wearer;
+//   - nothing is asked while the app is not on the lens (src/run.ts says when it is), and nothing without a position.
+//
+// WHAT GOES WITH A REQUEST. The usage page asks for a User-Agent that names the application, its version and a way of
+// contact, and accepts a browser's Referer instead when the website it names carries the contact. This app is a page
+// in the Even app's web view. What such a page can do (README, "What a request can carry"):
+//   - it can ask for a User-Agent of its own (identity() below). The Fetch standard allows that, browsers differ in
+//     whether they honour it, and where they do the service must permit the header to pages of other sites (CORS);
+//   - it cannot choose the Referer: the web view sets it from the page's own address, which is the Even app's.
+// Which of the two reaches Transitous from the Even app is NOT VERIFIED, and is part of the question to Transitous.
+//
+// Also not verified, because verifying means asking the service:
+//   - the request itself. Its parameters are read from the MOTIS API description (github.com/motis-project/motis,
+//     openapi.yaml, read 2026-12-08): zoom, min ("lat,lon" of the lower right corner), max (upper left corner),
+//     startTime, endTime. The recorded answers came from /api/v5/map/trips; the description now also lists /api/v6;
+//   - the zoom at which buses are included (ZOOM is a guess from the description: "on high zoom levels, also metros,
+//     buses and trams");
+//   - every number in LIVE: they are a proposal to Transitous, not an agreement.
+import { MIN_VEHICLES, within as inside } from '../core/radar.ts'
+import { parseSegments, vehiclesAt, type Segment } from '../core/trips.ts'
+import { dist, toXY, type LatLon } from '../core/geo.ts'
+import { fetchJson, keep, noData, type Kept } from './kit/net.ts'
+import type { Sleep } from './kit/transport.ts'
+import type { Sight, Source } from './source.ts'
+
+export const TRANSITOUS = 'https://api.transitous.org'
+export const TRIPS_PATH = '/api/v5/map/trips'
+/** the header Transitous's usage page asks for */
+export const IDENTITY_HEADER = 'User-Agent'
+const ZOOM = 15
+
+/** The proposal for how the app would ask. */
+export const LIVE = {
+  /** an answer this old is asked again. Ten seconds before the lens would call it OLD (core/words.ts: 180 s), so OLD
+   *  is seen only when a request failed */
+  askAgainSec: 170,
+  /** never two requests closer than this, from start to start */
+  gapSec: 120,
+  /** the timetable span one answer covers. Past it the answer places nothing, and the lens says so */
+  windowSec: 300,
+  /** half the side of the box asked for, in metres. It starts at the first and doubles only while fewer than
+   *  MIN_VEHICLES vehicles are inside; it is kept for the session */
+  boxM: [1000, 2000, 4000, 8000],
+  /** the wearer has left the middle of an answer's area when farther from its centre than this share of the box's
+   *  half side. The radar's circle then comes near the edge of what was asked for */
+  leaveShare: 0.5,
+  /** after a request that failed, the gap is this many times as long: 2, 4, 8 and 16 minutes. Never at once */
+  backoff: [1, 2, 4, 8],
+  /** a request with no answer after this long is given up */
+  timeoutMs: 8000,
+  /** the phone is asked where it is this often (no request to Transitous: the phone answers by itself) */
+  positionSec: 20,
+} as const
+/** the most requests one wearer can cause in an hour, in any case: one every GAP_SEC */
+export const WORST_PER_HOUR = Math.ceil(3600 / LIVE.gapSec)
+/** …and for a wearer who stands or walks with the app on the lens the whole hour: one every ASK_AGAIN_SEC */
+export const USUAL_PER_HOUR = Math.ceil(3600 / LIVE.askAgainSec)
+
+const iso = (sec: number) => new Date(Math.round(sec) * 1000).toISOString().replace('.000Z', 'Z')
+const deg = (n: number) => n.toFixed(5)
+
+/** The address of one request: every trip piece that touches the box around `centre` in the given span of time. */
+export function tripsUrl(centre: LatLon, halfM: number, fromSec: number, toSec: number): string {
+  const dLat = halfM / 110_540, dLon = halfM / (111_320 * Math.cos((centre.lat * Math.PI) / 180))
+  const q = new URLSearchParams({
+    zoom: String(ZOOM),
+    min: `${deg(centre.lat - dLat)},${deg(centre.lon + dLon)}`,    // the lower right corner
+    max: `${deg(centre.lat + dLat)},${deg(centre.lon - dLon)}`,    // the upper left corner
+    startTime: iso(fromSec), endTime: iso(toSec),
+  })
+  return `${TRANSITOUS}${TRIPS_PATH}?${q}`
+}
+/** The contact as Transitous can use it: the address of a public website that says who runs the app. null for
+ *  anything else: empty, an e-mail address (it would ship in the app for everyone to read), a plain host name. */
+export function websiteOf(contact: string): string | null {
+  const c = contact.trim()
+  return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(\/[^\s@]*)?$/i.test(c) ? c : null
+}
+/** How the app names itself: the application, the version of the client, a way of contact. */
+export const identity = (website: string, version: string): string => `RideRadar/${version} (+${website})`
+/** What goes with every request. */
+export const requestHeaders = (website: string, version: string): Record<string, string> => ({ [IDENTITY_HEADER]: identity(website, version) })
+
+/** An answer of the service read into trip pieces. Throws on anything that is not a list, and on a list of which no
+ *  piece can be read: an error page must never be taken for an empty street. */
+export function readAnswer(json: unknown): Segment[] {
+  if (!Array.isArray(json)) throw new Error('not a list of trip pieces')
+  const segs = parseSegments(json)
+  if (json.length > 0 && segs.length === 0) throw new Error('no trip piece could be read')
+  return segs
+}
+
+interface Answer { centre: LatLon; segs: Segment[]; fromSec: number; untilSec: number; halfM: number }
+export interface LiveDeps {
+  /** from src/config.ts: the address of the app's public website. Anything else: nothing is ever asked */
+  contact: string
+  version: string
+  fetch: (url: string, init: { signal?: AbortSignal; headers: Record<string, string> }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>
+  sleep: Sleep
+  now: () => number
+  /** the phone's position, or null when it gives none (no permission, no fix). Must not throw */
+  where: () => Promise<LatLon | null>
+}
+const hhmm = (ms: number) => { const d = new Date(ms), z = (n: number) => String(n).padStart(2, '0'); return `${z(d.getHours())}:${z(d.getMinutes())}` }
+const metres = (a: LatLon, b: LatLon) => dist(toXY(a, b))
+
+export function liveSource(d: LiveDeps): Source & { asked: () => string[] } {
+  let kept: Kept<Answer> = noData()
+  let box = 0                    // index into LIVE.boxM
+  let nextAt = 0                 // no request before this moment
+  let positionAt = 0             // the phone is not asked before this moment
+  let here: LatLon | null = null // the wearer, as the phone last said
+  let failures = 0, busy = false, lens = false, noPosition = false
+  const asked: string[] = []
+  const site = websiteOf(d.contact)
+
+  /** has the wearer left the middle of the answer's area? */
+  const left = (a: Answer, p: LatLon, share: number) => metres(p, a.centre) > a.halfM * share
+  /** is a new answer wanted at `now`? */
+  const wanted = (now: number, p: LatLon) => { const a = kept.data; return !a || now / 1000 - a.fromSec >= LIVE.askAgainSec || left(a, p, LIVE.leaveShare) }
+
+  async function ask(centre: LatLon, now: number): Promise<void> {
+    const halfM = LIVE.boxM[box]!, fromSec = Math.floor(now / 1000), untilSec = fromSec + LIVE.windowSec, url = tripsUrl(centre, halfM, fromSec, untilSec)
+    asked.push(url); if (asked.length > 100) asked.shift()
+    nextAt = now + LIVE.gapSec * 1000                                // whatever happens to this request
+    const got = await fetchJson(url, { fetch: (u, i) => d.fetch(u, { ...i, headers: requestHeaders(site!, d.version) }), sleep: d.sleep, now: d.now, timeoutMs: LIVE.timeoutMs, retries: 0 }, readAnswer)
+    kept = keep(kept, got.ok ? { ...got, data: { centre, segs: got.data, fromSec, untilSec, halfM } } : got)
+    if (!got.ok) { nextAt = now + LIVE.gapSec * 1000 * LIVE.backoff[Math.min(failures, LIVE.backoff.length - 1)]!; failures++; return }
+    failures = 0
+    // too few inside the box: the next request, whenever it is due, asks for a wider one
+    const near = inside(vehiclesAt(got.data, fromSec), centre, halfM).length
+    if (near < MIN_VEHICLES && box < LIVE.boxM.length - 1) box++
+  }
+
+  return {
+    kind: 'live',
+    mark: null,
+    places: [],
+    asked: () => asked,
+    sight(now): Sight {
+      const a = kept.data, t = now / 1000, at = here ?? a?.centre ?? null
+      const covers = a != null && at != null && t <= a.untilSec && !left(a, at, 1)
+      if (a && at && covers) return { kind: 'answer', t, lap: 0, segs: a.segs, place: { id: 'here', name: 'Near you', centre: at, source: 'Transitous', answeredAt: a.fromSec, until: a.untilSec } }
+      if (!site) return { kind: 'none', lines: ['Live data is not set up.', 'Nothing is asked.'] }
+      if (noPosition) return { kind: 'none', lines: ['No position from the', 'phone. Allow location', 'for Ride Radar in the', 'Even app.'] }
+      if (a && at && left(a, at, 1)) return { kind: 'none', lines: ['You have left the area', 'of the last answer.', `Next try ${hhmm(nextAt)}.`] }
+      if (a) return { kind: 'none', lines: ['No new answer from', `Transitous since ${hhmm(kept.at!)}.`, `Next try ${hhmm(nextAt)}.`] }
+      if (kept.error) return { kind: 'none', lines: ['No answer from', 'Transitous.', `Next try ${hhmm(nextAt)}.`] }
+      return { kind: 'none', lines: ['Asking Transitous for', 'rides near you...'] }
+    },
+    async step(now): Promise<boolean> {
+      if (!site || !lens || busy) return false
+      let changed = false
+      busy = true
+      try {
+        if (now >= positionAt) {
+          positionAt = now + LIVE.positionSec * 1000
+          let p: LatLon | null = null
+          try { p = await d.where() } catch { p = null }
+          if (p) { changed = !here || noPosition || metres(p, here) >= 5; here = p; noPosition = false }
+          else if (!here && !noPosition) { noPosition = true; changed = true }        // a wearer once found stays where they were last seen
+        }
+        const t = d.now()
+        if (here && t >= nextAt && wanted(t, here)) { changed = true; await ask(here, t) }
+      } catch { nextAt = Math.max(nextAt, d.now() + LIVE.gapSec * 1000) } finally { busy = false }
+      return changed
+    },
+    onLens(on) { lens = on },
+  }
+}

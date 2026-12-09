@@ -1,0 +1,147 @@
+// The glasses app's state on top of core (src/app.ts): the ring, the dead ends, the lap of a replay, and what is saved.
+import { describe, expect, test } from 'bun:test'
+import { page } from '../core/app.ts'
+import type { Segment } from '../core/trips.ts'
+import { type Gesture, type State, advance, back, restore, ring, startAt, stuckLine, toSaved } from '../src/app.ts'
+import { lensText } from '../src/lens.ts'
+import { RECORDINGS } from '../src/recordings.ts'
+import { type Sight, recordedSource } from '../src/source.ts'
+
+const source = recordedSource(RECORDINGS), T0 = Date.UTC(2026, 11, 9, 18, 0, 0)
+const PLACES = source.places.map((p) => p.id)
+type Answer = Extract<Sight, { kind: 'answer' }>
+/** the app at a place, `sec` into its replay */
+function at(place: string, sec: number): { s: State; sight: Answer } {
+  const s0 = startAt(place, T0), sight = source.sight(T0 + sec * 1000, s0) as Answer
+  return { s: advance(s0, sight), sight }
+}
+const press = (s: State, sight: Sight, ...gs: Gesture[]) => gs.reduce((a, g) => ring(a, sight, g), s)
+const pageOf = (s: State, sight: Answer) => page(s.core, sight.place, sight.segs)
+/** everything the lens shows for a state: its words, and what its radar picture depends on */
+const lens = (s: State, sight: Answer) => JSON.stringify([lensText(pageOf(s, sight), sight.place, stuckLine(s, sight)), s.core.pick, s.core.radius?.radiusM])
+/** a sight with only the first `n` rides of the list in it */
+function only(sight: Answer, n: number): Answer {
+  const keep = new Set(pageOf(advance(startAt(sight.place.id, 0), sight), sight).rows.slice(0, n).map((v) => v.tripId))
+  return { ...sight, segs: sight.segs.filter((x: Segment) => keep.has(x.tripId)) }
+}
+
+describe('the ring', () => {
+  test('scroll down walks the list from the nearest ride to the last, then lets go; scroll up walks it the other way', () => {
+    const { s, sight } = at('powell-market', 40), rows = pageOf(s, sight).rows.map((v) => v.tripId)
+    expect(rows.length).toBeGreaterThan(4)
+    let cur = s; const down: (string | null)[] = []
+    for (let i = 0; i <= rows.length + 1; i++) { cur = ring(cur, sight, 'down'); down.push(cur.core.pick) }
+    expect(down).toEqual([...rows, null, rows[0]!])
+    const up: (string | null)[] = []
+    for (let i = 0; i <= rows.length + 1; i++) { cur = ring(cur, sight, 'up'); up.push(cur.core.pick) }
+    expect(up).toEqual([null, ...[...rows].reverse(), null])
+  })
+  test('tap opens the picked ride, or the nearest one; tap again goes back and keeps the pick', () => {
+    const { s, sight } = at('powell-market', 40), rows = pageOf(s, sight).rows
+    const open = ring(s, sight, 'tap')
+    expect(open.core.view).toBe('detail'); expect(open.core.pick).toBe(rows[0]!.tripId)
+    const third = press(s, sight, 'down', 'down', 'down', 'tap')
+    expect(third.core.view).toBe('detail'); expect(third.core.pick).toBe(rows[2]!.tripId)
+    const shut = ring(third, sight, 'tap')
+    expect(shut.core.view).toBe('radar'); expect(shut.core.pick).toBe(rows[2]!.tripId)
+  })
+  test('in a ride\'s detail, scroll steps through the rides and goes round at both ends', () => {
+    const { s, sight } = at('geary-leavenworth', 40), rows = pageOf(s, sight).rows.map((v) => v.tripId)
+    let cur = ring(s, sight, 'tap'); const seen: (string | null)[] = []
+    for (let i = 0; i < rows.length; i++) { cur = ring(cur, sight, 'down'); seen.push(cur.core.pick); expect(cur.core.view).toBe('detail') }
+    expect(seen).toEqual([...rows.slice(1), rows[0]!])
+    expect(ring(cur, sight, 'up').core.pick).toBe(rows.at(-1)!)
+  })
+  test('double tap: from a detail back to the list; on the radar it is the root, whatever is picked', () => {
+    const { s, sight } = at('powell-market', 40), open = press(s, sight, 'down', 'tap')
+    const up = back(open)!
+    expect(up.core.view).toBe('radar'); expect(up.core.pick).toBe(open.core.pick)
+    expect(back(up)).toBeNull(); expect(back(s)).toBeNull()
+  })
+  test('every gesture changes what the lens shows, at every moment of both replays, from every view', () => {
+    let n = 0
+    for (const place of PLACES) for (let sec = 0; sec < 360; sec += 13) {
+      const { s, sight } = at(place, sec), rows = pageOf(s, sight).rows.length
+      const starts = [s, press(s, sight, 'down'), press(s, sight, ...Array<Gesture>(rows).fill('down')), press(s, sight, 'tap'), press(s, sight, 'up', 'tap')]
+      for (const from of starts) for (const g of ['up', 'down', 'tap'] as const) { n++; expect(lens(ring(from, sight, g), sight)).not.toBe(lens(from, sight)) }
+    }
+    expect(n).toBeGreaterThan(600)
+  })
+})
+
+describe('where nothing can change, the hint line answers, and answers a second press too', () => {
+  test('one ride only, in its detail: scrolling has nowhere to go', () => {
+    const base = at('geary-leavenworth', 40), sight = only(base.sight, 1), s = ring(advance(startAt('geary-leavenworth', T0), sight), sight, 'tap')
+    expect(pageOf(s, sight).rows.length).toBe(1); expect(s.core.view).toBe('detail'); expect(stuckLine(s, sight)).toBeNull()
+    const a = ring(s, sight, 'down'), b = ring(a, sight, 'up'), c = ring(b, sight, 'down')
+    expect(stuckLine(a, sight)).toBe('The only ride near you'); expect(stuckLine(b, sight)).toBe('No other ride near you'); expect(stuckLine(c, sight)).toBe('The only ride near you')
+    expect(lensText(pageOf(a, sight), sight.place, stuckLine(a, sight)).hint).toBe('The only ride near you')
+    for (const [x, y] of [[s, a], [a, b], [b, c]] as const) expect(lens(y, sight)).not.toBe(lens(x, sight))
+    const shut = ring(c, sight, 'tap')
+    expect(shut.core.view).toBe('radar'); expect(stuckLine(shut, sight)).toBeNull()             // a gesture that works clears it
+    expect(stuckLine(c, base.sight)).toBeNull()                                                 // and so does a second ride coming near
+  })
+  test('nothing in the circle: every gesture is answered in turn', () => {
+    const base = at('geary-leavenworth', 40), sight = only(base.sight, 0), s = advance(startAt('geary-leavenworth', T0), sight)
+    expect(pageOf(s, sight).rows.length).toBe(0)
+    let cur = s; const said: (string | null)[] = []
+    for (const g of ['down', 'tap', 'up', 'down'] as const) { const next = ring(cur, sight, g); expect(lens(next, sight)).not.toBe(lens(cur, sight)); cur = next; said.push(stuckLine(cur, sight)) }
+    expect(said).toEqual(['No ride to pick yet', 'Still no ride near you', 'No ride to pick yet', 'Still no ride near you'])
+    expect(cur.core.pick).toBeNull(); expect(cur.core.view).toBe('radar')
+    expect(stuckLine(cur, base.sight)).toBeNull()                                               // rides are back: the line is the hint again
+  })
+  test('a source with nothing to draw: the ring is seen, in two wordings', () => {
+    const none: Sight = { kind: 'none', lines: ['Asking Transitous for', 'rides near you...'] }, s = startAt('here', T0)
+    const a = ring(s, none, 'tap'), b = ring(a, none, 'down')
+    expect(stuckLine(a, none)).toBe('Ring seen. No data yet.'); expect(stuckLine(b, none)).toBe('No data yet. Ring seen.')
+    expect(advance(b, none)).toBe(b); expect(back(b)).toBeNull()
+    expect(stuckLine(b, at('powell-market', 0).sight)).toBeNull()
+  })
+})
+
+describe('the clock', () => {
+  test('a first look chooses the radius; the next looks keep it for 30 s', () => {
+    const s0 = startAt('geary-leavenworth', T0)
+    const a = advance(s0, source.sight(T0, s0)), b = advance(a, source.sight(T0 + 5000, a))
+    expect(a.core.radius).not.toBeNull(); expect(a.lap).toBe(0); expect(b.core.radius!.pickedAt).toBe(a.core.radius!.pickedAt); expect(b.core.t).toBe(a.core.t + 5)
+  })
+  test('when the replay starts over, the radius is chosen afresh and a pick whose ride is not there is let go', () => {
+    const { s, sight } = at('geary-leavenworth', 170), picked = press(s, sight, 'down', 'tap')
+    expect(picked.lap).toBe(0); expect(picked.core.view).toBe('detail')
+    const later = source.sight(T0 + 185 * 1000, picked) as Answer, next = advance(picked, later)
+    expect(later.lap).toBe(1); expect(next.lap).toBe(1); expect(next.core.t).toBe(later.t); expect(next.core.radius!.pickedAt).toBe(later.t)
+    const still = pageOf(next, later).placed.some((v) => v.tripId === picked.core.pick)
+    expect(next.core.pick).toBe(still ? picked.core.pick : null); expect(next.core.view).toBe(still ? 'detail' : 'radar')
+  })
+  test('a pick whose ride has left the circle is let go, and its detail closes', () => {
+    const { s, sight } = at('powell-market', 0), rows = pageOf(s, sight).rows.map((v) => v.tripId)
+    const end = at('powell-market', 170), stays = new Set(pageOf(end.s, end.sight).placed.map((v) => v.tripId))
+    const leaves = rows.findIndex((id) => !stays.has(id))
+    expect(leaves).toBeGreaterThanOrEqual(0)                                                    // some ride of the first list is gone 170 s later
+    let cur = press(s, sight, ...Array<Gesture>(leaves + 1).fill('down'), 'tap')
+    expect(cur.core.pick).toBe(rows[leaves]!); expect(cur.core.view).toBe('detail')
+    for (let sec = 1; sec <= 170 && cur.core.pick; sec++) cur = advance(cur, source.sight(T0 + sec * 1000, cur))
+    expect(cur.core.pick).toBeNull(); expect(cur.core.view).toBe('radar')
+  })
+})
+
+describe('saved', () => {
+  test('by name and by start time: the place, when its replay began, the pick, the view. Not the clock, not the radius', () => {
+    const { s, sight } = at('geary-leavenworth', 40), open = press(s, sight, 'down', 'tap')
+    const saved = JSON.parse(toSaved(open))
+    expect(saved).toEqual({ v: 1, place: 'geary-leavenworth', startedAt: T0, pick: open.core.pick, view: 'detail' })
+    expect(toSaved(advance(open, source.sight(T0 + 41000, open)))).toBe(toSaved(open))            // a second later: nothing new to save
+    const back = restore(toSaved(open), T0 + 60000, PLACES)
+    expect(back.place).toBe('geary-leavenworth'); expect(back.startedAt).toBe(T0); expect(back.core.pick).toBe(open.core.pick); expect(back.core.view).toBe('detail'); expect(back.core.radius).toBeNull()
+  })
+  test('anything missing, broken, from another version, or about a place that is not known gives a fresh start', () => {
+    const now = T0 + 5000
+    for (const raw of [null, '', 'not json', '[]', '42', '{}', '{"v":2,"place":"geary-leavenworth","startedAt":1}', '{"v":1}', '{"v":1,"place":"atlantis","startedAt":1}', '{"v":1,"place":7}']) {
+      const s = restore(raw, now, PLACES)
+      expect(s).toEqual(startAt('powell-market', now))
+    }
+    expect(restore('{"v":1,"place":"geary-leavenworth","startedAt":"soon","pick":5,"view":"detail"}', now, PLACES)).toEqual(startAt('geary-leavenworth', now))   // a detail needs a pick
+    expect(restore(`{"v":1,"place":"geary-leavenworth","startedAt":${now + 60000}}`, now, PLACES).startedAt).toBe(now)                                    // a start in the future: the clock was set back
+    expect(restore(null, now, PLACES, 'geary-leavenworth').place).toBe('geary-leavenworth'); expect(restore(null, now, []).place).toBe('here')
+  })
+})

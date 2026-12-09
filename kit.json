@@ -1,0 +1,6 @@
+{
+  "name": "lens-kit",
+  "source": "lens-tests",
+  "folders": ["src/kit", "test/kit", "scripts/kit"],
+  "files": ["KIT.md", "kit.json"]
+}

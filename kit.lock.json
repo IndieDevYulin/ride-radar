@@ -1,0 +1,33 @@
+{
+  "kit": "lens-kit",
+  "from": {
+    "repo": "lens-tests",
+    "commit": "ede87ab828dedb06e435b72481364838a4b4ecd4",
+    "dirty": false,
+    "version": "0.2.5"
+  },
+  "at": "2026-12-09T01:11:36.776Z",
+  "files": {
+    "KIT.md": "36c0f3e96a38e4fde4ac14e47a215dabc778470750c2ce7d42215aae4f4edcc1",
+    "kit.json": "bc7ecd972ff1ef25d1013d2894599eb66de6d225866ec39c24fa1f1b02678d96",
+    "scripts/kit/check-dist.mjs": "e3130af904882415367355e2d17cff0594f9e624b2abf4db81d931c6859ed2f5",
+    "scripts/kit/kit-lib.mjs": "877be8ea680323b66f48af6ff51577deaf126eb4888bef9484bfc4248ba99f1c",
+    "scripts/kit/sync.mjs": "72d8633384c58f17547e0b3752412d27e8960ed0893977cfb788a16dd2f3c5e4",
+    "src/kit/events.ts": "c90f142bf5634d349fc33934f2c409659b99de44cbce693b58b648f4bb8875d6",
+    "src/kit/glasses.ts": "933cdc0695c418531d145c0df9ac204aabc35e5a17b93049d45877ab1a2264d5",
+    "src/kit/layouts.ts": "e8ec797fc5462c6dd9adc621148cedc2641590999da79db4cef431cdf4239cca",
+    "src/kit/net.ts": "d9d08cbcf9df4383b3e7bedb562537745738958ad11e53a86519cf95726797c1",
+    "src/kit/shell.ts": "a713c8e2fbdc34c9e5950cac753912beba6f184ae2825f3eb528a14d7ea7c61c",
+    "src/kit/textw.ts": "add4c703731dfbe01f78286c95a3ced231aec710c5adf1bdb9098433e836128a",
+    "src/kit/timers.ts": "b92bd85fcd98db311748c83ece68c5a604090784f56a3f11c2bb0a8bebf2df88",
+    "src/kit/transport.ts": "29f9350830573c44b9c8a37859f35634ba5391a1806e373d51f5cc2bbf6c0dba",
+    "test/kit/check-dist.test.ts": "45a310654e996ee4b257b98b9345ab13538d3ed369f1c1c1c3d33a1754f527be",
+    "test/kit/fakes.ts": "7b6062f712cca90d6c2d3fde493e292191c287092b40a96f61fbb794f0f0ed6f",
+    "test/kit/kit.test.ts": "88a1c875cb59df4837bbe4db16e60bc251e3da2535fe26c38c1294012defac5d",
+    "test/kit/layouts.test.ts": "20cf5dfb449cc6072c3a9ef84b84bf0bccef45897854f26e64270e7e57850c31",
+    "test/kit/net.test.ts": "cc2c166e234aeb7eebe123f9882d3dafb6087d61c610ab5421e8a8443eac50a0",
+    "test/kit/shell.test.ts": "1a595a10bebcd9f52947628ddb4463bc20442cfeccb3adf68d1dafe14592de26",
+    "test/kit/timers.test.ts": "3077b85540f06b6f6ebd5b73e2eed2387c6006921baabb7d45635355fe111401",
+    "test/kit/transport.test.ts": "a97eaa5f5a53968ed96c43e92e32132e436b69ebb6febf26202b4f650b3679cb"
+  }
+}

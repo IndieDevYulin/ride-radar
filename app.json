@@ -1,0 +1,14 @@
+{
+  "package_id": "com.indiedevyulin.rideradar",
+  "edition": "202601",
+  "name": "Ride Radar",
+  "version": "0.1.0",
+  "min_app_version": "2.2.10",
+  "min_sdk_version": "0.0.16",
+  "tagline": "Buses, trams and trains near you, dots on a radar",
+  "description": "Every bus, tram and train near you as a dot on a north-up radar, with the nearest ones named beside it. Version 0.1.0 replays one RECORDED answer of the Transitous service (downtown San Francisco, 8 December 2026), seen from two street corners: nothing is live, and the app makes no network request. Every dot is an estimate between two stops, from the timetable and the operator's delay, never a GPS fix. The age of the answer is always on the lens. Data: Transitous and the transit operators it gathers, https://transitous.org/sources/ . Paths between stops can come from OpenStreetMap, (c) OpenStreetMap contributors. Open source, MIT licence.",
+  "author": "IndieDevYulin",
+  "entrypoint": "index.html",
+  "permissions": [],
+  "supported_languages": ["en"]
+}
