@@ -1,7 +1,7 @@
 {
   "name": "ride-radar",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.4.2",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -34,9 +34,7 @@
     "linksOnly": [
       "https://transitous.org",
       "https://www.openstreetmap.org",
-      "https://github.com",
-      "https://maps.apple.com",
-      "https://www.google.com"
+      "https://github.com"
     ]
   }
 }

@@ -25,4 +25,4 @@ export const UNIT: 'ft' | 'm' = 'ft'
 export const RHYTHM: 'paced' | 'steady' | 'fastest' = 'paced'
 
 /** The app's version, as the live source names itself to Transitous. test/build.test.ts holds it to package.json. */
-export const VERSION = '0.4.1'
+export const VERSION = '0.4.2'

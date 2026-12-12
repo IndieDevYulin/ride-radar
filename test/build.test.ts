@@ -19,7 +19,7 @@ test('app.json: the package id, the name, the version, the public developer name
   const app = J('app.json'), pkg = J('package.json')
   expect(app.package_id).toBe('com.indiedevyulin.rideradar')
   expect(app.name).toBe('Ride Radar'); expect(app.name.length).toBeLessThanOrEqual(20); expect(app.name).not.toMatch(/even/i)
-  expect(app.version).toBe('0.4.1'); expect(app.version).toBe(pkg.version); expect(VERSION).toBe(pkg.version); expect(J('package-lock.json').version).toBe(pkg.version)
+  expect(app.version).toBe('0.4.2'); expect(app.version).toBe(pkg.version); expect(VERSION).toBe(pkg.version); expect(J('package-lock.json').version).toBe(pkg.version)
   expect(app.description).toContain(`Version ${pkg.version} `); expect(read('index.html')).toContain(`Version ${pkg.version} `)        // the two texts that name the version name this one
   expect(app.author).toBe('IndieDevYulin')
   expect(app.entrypoint).toBe('index.html')
@@ -27,10 +27,10 @@ test('app.json: the package id, the name, the version, the public developer name
   expect(app.tagline.length).toBeLessThanOrEqual(50); expect(app.description.length).toBeLessThanOrEqual(2000)
   expect(pkg.license).toBe('MIT')
 })
-test('the app asks for two permissions: the network, for the Transitous host alone, and the location', () => {
+test('the app asks for two permissions: the network (Transitous API + user-tapped map links), and the location', () => {
   const perms = J('app.json').permissions as { name: string; desc: string; whitelist?: string[] }[]
   expect(perms.map((p) => p.name)).toEqual(['network', 'location'])
-  expect(perms[0]!.whitelist).toEqual(['https://api.transitous.org']); expect(perms[0]!.whitelist).toEqual([TRANSITOUS])
+  expect(perms[0]!.whitelist).toEqual([TRANSITOUS, 'https://www.google.com', 'https://maps.apple.com'])
   expect(perms[1]!.whitelist).toBeUndefined()
   for (const p of perms) { expect(p.desc.length).toBeGreaterThan(20); expect(p.desc.length).toBeLessThanOrEqual(300) }
 })
@@ -57,8 +57,8 @@ test('the sources are named where Transitous asks: the address of its sources pa
   for (const t of [app.description, html]) { expect(t).toContain('https://transitous.org/sources/'); expect(t).toContain('OpenStreetMap contributors') }
   expect(html).toContain('https://www.openstreetmap.org/copyright')
   // the two addresses are shown, never asked: the kit's check lets exactly these through
-  // (and the contact's host, plus user-tapped native Apple/Google Maps navigation links: never fetched)
-  expect(pkg.kit.linksOnly).toEqual(['https://transitous.org', 'https://www.openstreetmap.org', 'https://github.com', 'https://maps.apple.com', 'https://www.google.com'])
+  // (and the contact's host: named in the request's User-Agent and on the phone page, never asked)
+  expect(pkg.kit.linksOnly).toEqual(['https://transitous.org', 'https://www.openstreetmap.org', 'https://github.com'])
 })
 test('nothing personal in what the app itself says: no person\'s name, no address; the only places are the two public points', () => {
   const shipped = ['app.json', 'index.html', ...sources('src').filter((f) => !f.startsWith('src/kit/') && !f.startsWith('src/recorded/')), ...sources('core'), 'fixtures/places.ts']
@@ -134,7 +134,7 @@ test.skipIf(!built)('the built app reaches Transitous and nothing else: the live
   const js = files.map((f) => read(`dist/assets/${f}`)).join('\n'), html = read('dist/index.html')
   expect(js.length).toBeGreaterThan(50_000)
   expect(js).toContain('https://api.transitous.org'); expect(js).toContain('/api/v5/map/trips'); expect(js).toContain('User-Agent')
-  expect(js).toContain('https://github.com/IndieDevYulin/ride-radar'); expect(js).toContain('0.4.1')     // the contact and the version, for the User-Agent
+  expect(js).toContain('https://github.com/IndieDevYulin/ride-radar'); expect(js).toContain('0.4.2')     // the contact and the version, for the User-Agent
   expect(js).toMatch(/getAppLocation/)                                                       // the position, asked of the phone through the SDK
   for (const t of [js, html]) {
     expect(t).not.toMatch(/XMLHttpRequest|new\s+WebSocket|sendBeacon|new\s+EventSource|importScripts|navigator\.geolocation/)
