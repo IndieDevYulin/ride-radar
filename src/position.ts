@@ -1,4 +1,4 @@
-// position — the phone's position, for the live source (src/live.ts). NOT USED IN 0.1.0: the recorded source stands at
+// position — the phone's position, for the live source (src/live.ts). NOT USED IN THE BUILT APP: the recorded source stands at
 // each recording's own public point, and the build leaves this file out (src/config.ts, SOURCE). It is written so that
 // the live source has nothing left to invent: one question to the Even app, a time limit, and an answer that is either
 // a believable point or null. Before it ships, app.json needs the "location" permission with its reason, and the

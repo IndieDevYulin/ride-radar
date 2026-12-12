@@ -8,7 +8,9 @@ export default defineConfig({
   // No module-preload helper: the app is one script, and the helper is the only code in the build that would call the
   // network (it fetches the page's own module links). Without it the built app holds no network call at all, which
   // test/build.test.ts checks.
-  build: { target: 'esnext', modulePreload: { polyfill: false } },
+  // A JSON module does nothing but hold its value, so it is dropped when nothing reads it: a build with the live source
+  // (src/config.ts, SOURCE 'live') then leaves the recorded answer out (its JSON.parse would otherwise keep it).
+  build: { target: 'esnext', modulePreload: { polyfill: false }, rollupOptions: { treeshake: { moduleSideEffects: (id: string) => !id.endsWith('.json') } } },
   // the recorded answer is imported as JSON: one string to parse is faster to load than an object literal
   json: { stringify: true },
 })

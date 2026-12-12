@@ -1,4 +1,4 @@
-// The phone's position (src/position.ts): written for the live source, not used in 0.1.0.
+// The phone's position (src/position.ts): written for the live source, not used in the built app.
 import { describe, expect, test } from 'bun:test'
 import { WORST_ACCURACY_M, phonePosition, type PositionBridge } from '../src/position.ts'
 import { fakeClock } from './kit/fakes.ts'

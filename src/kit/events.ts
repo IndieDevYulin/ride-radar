@@ -1,6 +1,6 @@
 // Taken unchanged from an earlier app (2026-12-08), where it was proven on the glasses.
 // Ring and touch events resolved to the four words of the input grammar (up, down, tap, back),
-// plus lifecycle. The resolution handles
+// plus lifecycle, and (kit 0.2.8) a pick in the app's entries of the glasses' own menu as the entry's id. The resolution handles
 // the firmware quirks: CLICK_EVENT is 0 and drops off the protobuf wire as undefined, some
 // hosts send eventType as a numeric string, and the simulator sends a bare {sysEvent: {}} for a tap.
 
@@ -36,7 +36,26 @@ function coerce(raw: unknown): OsEventTypeList | undefined {
   return undefined
 }
 
+/** The id of the entry the wearer picked in the app's part of the glasses' own menu, or null when the event is not such a
+ *  pick. (SDK 0.0.16: `menuItemClickEvent { itemID }`; an id is a whole number from 1, and 0 is never one.) Ask this
+ *  before resolveAction: a pick is not a ring gesture. */
+export function menuPick(event: EvenHubEvent): number | null {
+  const e = event.menuItemClickEvent
+  if (!e) return null
+  const id = Number(e.itemID)
+  return Number.isInteger(id) && id >= 1 && id <= 0xffffffff ? id : null
+}
+
+/** When the event is a native list event with a selected item index, return that 0-based index; else null. */
+export function listIndex(event: EvenHubEvent): number | null {
+  const e = event.listEvent
+  if (!e || e.currentSelectItemIndex === undefined || e.currentSelectItemIndex === null) return null
+  const idx = Number(e.currentSelectItemIndex)
+  return Number.isInteger(idx) && idx >= 0 ? idx : null
+}
+
 export function resolveAction(event: EvenHubEvent): GlassesAction {
+  if (event.menuItemClickEvent) return 'unknown'   // a pick in the glasses' menu (menuPick above), never a tap
   const typed = event.listEvent ?? event.textEvent ?? event.sysEvent
   if (typed && typed.eventType !== undefined && typed.eventType !== null) return fromType(typed.eventType)
   if (event.audioEvent) return 'unknown'

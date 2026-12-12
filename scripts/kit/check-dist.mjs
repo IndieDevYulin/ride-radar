@@ -18,6 +18,14 @@ const SECRETS = [
   [/\b(?:api[_-]?key|apikey|secret|access[_-]?token|authorization)["'`]?\s*[:=]\s*["'`](?:Bearer\s+)?[A-Za-z0-9_\-.]{20,}["'`]/i, "a key or token written into the code"],
 ];
 
+/** The largest dist an app may pack, in bytes, unless its package.json says otherwise. */
+export const DIST_MAX = 2_000_000;
+/** The app's limit: package.json's lensKit.distMaxBytes, a whole number of bytes from DIST_MAX to 50 MB; else DIST_MAX.
+ *  A value that is not one gives the problem as a sentence. */
+export function distMaxBytes(pkg) { const v = pkg?.lensKit?.distMaxBytes;
+  if (v === undefined) return DIST_MAX;
+  return Number.isInteger(v) && v >= DIST_MAX && v <= 50_000_000 ? v : `package.json lensKit.distMaxBytes ${JSON.stringify(v)}: a whole number of bytes from ${DIST_MAX} to 50000000`; }
+
 /** → the list of problems, as sentences; empty = good to pack. */
 export function checkDist(dist, root) {
   const bad = [], J = f => JSON.parse(readFileSync(f, "utf8")), need = (ok, why) => { if (!ok) bad.push(why); };
@@ -86,7 +94,11 @@ export function checkDist(dist, root) {
     need(man.pictures.every(p => !("tests" in p)), "dist/pictures/manifest.json holds test records: build the pictures with version 0.2.0 or later of the picture engine");
     need(!/hand/i.test(JSON.stringify(man.pictures.map(p => p.id))) && !man.credits.some(c => /hand/i.test(c.what)), "the pictures include a hand (these apps show no hands)"); }
   need(!files.some(f => /\.map$/.test(f)), "dist holds source maps");
-  const bytes = files.reduce((s, f) => s + statSync(f).size, 0); need(bytes < 2_000_000, `dist is ${bytes} bytes; this app should be well under 2 MB`);
+  // The size of dist: 2 MB unless the app's package.json says more ("lensKit": { "distMaxBytes": N }). The setting is the
+  // app's own, so it lives in a file the sync never copies (kit.json is a kit file). An app whose pictures are content
+  // (a recipe library) may need more: its pictures go to the glasses one step at a time, not at install.
+  const max = distMaxBytes(pkg), bytes = files.reduce((s, f) => s + statSync(f).size, 0)
+  if (typeof max === "string") bad.push(max); else need(bytes < max, `dist is ${bytes} bytes; this app should be well under ${max === DIST_MAX ? "2 MB" : `${max} bytes (package.json lensKit.distMaxBytes)`}`);
   return bad;
 }
 

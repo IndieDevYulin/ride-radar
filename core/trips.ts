@@ -78,10 +78,49 @@ export interface Vehicle {
   /** under the street: the stop it left is below ground level */
   below: boolean
   state: 'moving' | 'at stop'
-  /** the stops after `to` that this answer knows, with their arrival times */
-  later: { name: string; at: number }[]
+  /** when it reaches `to` (seconds since 1970) */
+  toAt: number
+  /** the stops after `to` that this answer knows, where they are, and when it reaches them */
+  later: { name: string; lat: number; lon: number; at: number }[]
   /** the path it is on right now, for drawing its track */
   path: LatLon[]
+  /** instantaneous unit travel direction in screen coords (+x east, +y south); omitted if degenerate */
+  heading?: { dx: number; dy: number }
+}
+
+/** Unit travel direction vector in screen coordinates (+x east, +y south) along `path` at `frac`,
+ *  falling back to `from -> to` when `path` is absent or degenerate. Returns undefined if zero-length. */
+export function headingOn(path: LatLon[], frac: number, from: LatLon, to: LatLon): { dx: number; dy: number } | undefined {
+  const unit = (a: LatLon, b: LatLon): { dx: number; dy: number } | undefined => {
+    const k = Math.cos(((a.lat + b.lat) * Math.PI) / 360)
+    const ex = (b.lon - a.lon) * k, ey = -(b.lat - a.lat)
+    const l = Math.hypot(ex, ey)
+    return l > 1e-9 ? { dx: ex / l, dy: ey / l } : undefined
+  }
+  if (path.length >= 2) {
+    const k = Math.cos((path[0]!.lat * Math.PI) / 180)
+    const len = (a: LatLon, b: LatLon) => Math.hypot((b.lon - a.lon) * k, b.lat - a.lat)
+    let total = 0
+    for (let i = 1; i < path.length; i++) total += len(path[i - 1]!, path[i]!)
+    if (total > 1e-9) {
+      const want = Math.max(0, Math.min(1, frac)) * total
+      let acc = 0
+      for (let i = 0; i < path.length - 1; i++) {
+        const a = path[i]!, b = path[i + 1]!, l = len(a, b)
+        if (l > 1e-9 && (acc + l >= want || i === path.length - 2)) {
+          const u = unit(a, b)
+          if (u) return u
+        }
+        acc += l
+      }
+      // fallback to last non-zero edge of path
+      for (let i = path.length - 2; i >= 0; i--) {
+        const u = unit(path[i]!, path[i + 1]!)
+        if (u) return u
+      }
+    }
+  }
+  return unit(from, to)
 }
 
 function pointOn(path: LatLon[], frac: number): LatLon {
@@ -116,16 +155,20 @@ export function vehiclesAt(segs: Segment[], t: number): Vehicle[] {
     let found: Vehicle | null = null
     for (let k = 0; k < trip.length && !found; k++) {
       const s = trip[k]!, next = trip[k + 1]
-      const later = trip.slice(k + 1).map(x => ({ name: x.to.name, at: x.arr }))
+      const ahead = (from: number) => trip.slice(from).map(x => ({ name: x.to.name, lat: x.to.lat, lon: x.to.lon, at: x.arr }))
+      const later = ahead(k + 1)
       const base = { tripId: s.tripId, name: s.name, mode: s.mode, live: s.live, below: s.from.level < 0 || s.to.level < 0, later }
       if (t >= s.dep && t < s.arr) {
         const frac = (t - s.dep) / (s.arr - s.dep)
-        found = { ...base, ...pointOn(s.path, frac), frac, from: s.from, to: s.to, etaSec: s.arr - t, delaySec: s.arr - s.schedArr, state: 'moving', path: s.path }
+        const heading = headingOn(s.path, frac, s.from, s.to)
+        found = { ...base, ...pointOn(s.path, frac), frac, from: s.from, to: s.to, toAt: s.arr, etaSec: s.arr - t, delaySec: s.arr - s.schedArr, state: 'moving', path: s.path, ...(heading ? { heading } : {}) }
       } else if (next && t >= s.arr && t < next.dep) {
         // it has reached a stop and the answer says when it leaves again
-        found = { ...base, lat: s.to.lat, lon: s.to.lon, frac: 0, from: next.from, to: next.to, etaSec: next.dep - t, delaySec: next.dep - next.schedDep, state: 'at stop', path: next.path, later: trip.slice(k + 2).map(x => ({ name: x.to.name, at: x.arr })) }
+        const heading = headingOn(next.path, 0, next.from, next.to)
+        found = { ...base, lat: s.to.lat, lon: s.to.lon, frac: 0, from: next.from, to: next.to, toAt: next.arr, etaSec: next.dep - t, delaySec: next.dep - next.schedDep, state: 'at stop', path: next.path, later: ahead(k + 2), ...(heading ? { heading } : {}) }
       } else if (!next && t === s.arr) {
-        found = { ...base, lat: s.to.lat, lon: s.to.lon, frac: 1, from: s.from, to: s.to, etaSec: 0, delaySec: s.arr - s.schedArr, state: 'at stop', path: s.path }
+        const heading = headingOn(s.path, 1, s.from, s.to)
+        found = { ...base, lat: s.to.lat, lon: s.to.lon, frac: 1, from: s.from, to: s.to, toAt: s.arr, etaSec: 0, delaySec: s.arr - s.schedArr, state: 'at stop', path: s.path, ...(heading ? { heading } : {}) }
       }
     }
     if (found) out.push(found)

@@ -2,7 +2,7 @@
 // failure it guards against; "was:" is what the first version of this code did, found in a review on 2026-12-08.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkPage, imageQueue, playLoop, saver, textSender, within, type ImageOutcome, type ImageSendRecord } from '../../src/kit/transport.ts'
+import { checkMenu, checkPage, imageQueue, playLoop, saver, textSender, within, type ImageOutcome, type ImageSendRecord } from '../../src/kit/transport.ts'
 import { fakeClock } from './fakes.ts'
 
 const png = (n: number) => async () => new Uint8Array([n])
@@ -101,6 +101,27 @@ function texts(answer: (content: string, nth: number) => boolean | 'throw' | 'ne
       try { await c.sleep(sendMs); const a = answer(content, k); if (a === 'never') await new Promise(() => {}); if (a === 'throw') throw new Error('bridge broke'); return a as boolean } finally { open-- } } })
   return { c, t, sends, fails, most: () => most }
 }
+
+test('pictures in several boxes: one send at a time over all of them, per box only the newest waits, and a box that shows its picture is not sent it again', async () => {
+  const c = fakeClock(), sends: string[] = []; let open = 0, most = 0
+  const q = imageQueue({ now: c.now, sleep: c.sleep, send: async (_b, key, box) => { sends.push(`${box || 'first'}=${key}`); open++; most = Math.max(most, open); try { await c.sleep(100); return key === 'bad' ? 'no' : 'success' } finally { open-- } }, retries: 0 })
+  const a = got(q.show('a', png(1))), l1 = got(q.show('l1', png(2), 'left')), l2 = got(q.show('l2', png(3), 'left')), r1 = got(q.show('r1', png(4), 'right'))
+  await c.run()
+  assert.deepEqual(sends, ['first=a', 'left=l2', 'right=r1'], 'l1 was replaced before it was sent; the other boxes were not touched by it'); assert.equal(most, 1)
+  assert.deepEqual([a.o!.status, l1.o!.status, l2.o!.status, r1.o!.status], ['shown', 'replaced', 'shown', 'shown'])
+  assert.deepEqual([q.shown(), q.shown('left'), q.shown('right')], ['a', 'l2', 'r1'])
+  // the same key in another box is another picture; a box that shows its picture is not sent it again
+  const again = got(q.show('l2', png(3), 'left')), other = got(q.show('l2', png(3), 'right'))
+  await c.run()
+  assert.deepEqual([again.o!.status, other.o!.status], ['already', 'shown']); assert.equal(sends.at(-1), 'right=l2'); assert.equal(sends.length, 4)
+  // a failed send leaves only its own box unknown
+  const bad = got(q.show('bad', png(5), 'left')); await c.run()
+  assert.equal(bad.o!.status, 'failed'); assert.deepEqual([q.shown(), q.shown('left'), q.shown('right')], ['a', null, 'l2'])
+  // while a box's picture is on its way, a newer one for another box does not replace it
+  const x = got(q.show('x', png(6), 'left')); await c.run(10); const y = got(q.show('y', png(7), 'right')); await c.run()
+  assert.deepEqual([x.o!.status, y.o!.status], ['shown', 'shown']); assert.equal(most, 1)
+  q.forget(); assert.deepEqual([q.shown(), q.shown('left'), q.shown('right')], [null, null, null], 'forget() forgets every box')
+})
 
 test('texts: one call at a time, only what changed, and per box only the newest text waits', async () => {
   const { c, t, sends, most } = texts()
@@ -278,4 +299,30 @@ test('checkPage: the rules a page must keep, or the host answers "invalid" and t
   assert.match(checkPage([{ ...cap, content: 'x'.repeat(1001) }]).join('|'), /1001 characters; at most 1000/)
   assert.match(checkPage([{ ...cap, colour: 9 }]).join('|'), /brightness 9/)
   assert.match(checkPage([cap, ...Array.from({ length: 8 }, (_, i) => ({ ...cap, id: 10 + i, name: `t${i}`, capture: false }))]).join('|'), /9 text boxes; at most 8/)
+})
+
+test('checkMenu: the rules the app\'s entries in the glasses\' own menu must keep, or the SDK refuses the whole page', () => {
+  const item = (id: number, name = `Entry ${id}`) => ({ id, name })
+  assert.deepEqual(checkMenu(undefined), []); assert.deepEqual(checkMenu(null), []); assert.deepEqual(checkMenu([]), [], 'no entries is not a fault: the app has none')
+  assert.deepEqual(checkMenu(Array.from({ length: 10 }, (_, i) => item(i + 1))), [], 'ten is the most')
+  assert.match(checkMenu(Array.from({ length: 11 }, (_, i) => item(i + 1))).join('|'), /11 menu entries; at most 10/)
+  // ids: a whole number from 1 to 4294967295 (a uint32 that is not 0), and no two alike
+  for (const id of [0, -1, 1.5, 4294967296, NaN]) assert.match(checkMenu([item(id, 'Units')]).join('|'), /menu entry "Units": id .* is not a whole number from 1 to 4294967295/, String(id))
+  assert.deepEqual(checkMenu([item(1), item(4294967295)]), [])
+  assert.deepEqual(checkMenu([item(7, 'a'), item(7, 'b'), item(8, 'c')]), ['two menu entries share the id 7'])
+  // names: 1 to 32 bytes, not characters
+  assert.deepEqual(checkMenu([item(1, 'x'.repeat(32))]), [])
+  assert.match(checkMenu([item(1, 'x'.repeat(33))]).join('|'), /its name is 33 bytes; at most 32/)
+  assert.match(checkMenu([item(1, 'é'.repeat(17))]).join('|'), /its name is 34 bytes; at most 32/, '17 characters, 34 bytes')
+  assert.deepEqual(checkMenu([item(1, 'é'.repeat(16))]), [])
+  assert.deepEqual(checkMenu([item(1, 'Units: use meters'), item(2, 'Units: use feet')]), [])
+  for (const name of ['', '   ']) assert.deepEqual(checkMenu([item(3, name)]), ['menu entry 3: it has no name'])
+  assert.deepEqual(checkMenu([{ id: 3 } as unknown as { id: number; name: string }]), ['menu entry 3: it has no name'], 'a name that is missing is not thrown on')
+  // every fault of a list is named, not only the first
+  assert.equal(checkMenu([item(0, ''), item(2, 'x'.repeat(40)), item(2, 'ok')]).length, 4)
+  // a page is checked together with the entries that go with it
+  const cap = { kind: 'text' as const, id: 1, name: 'cap', x: 0, y: 0, w: 576, h: 288, content: ' ', capture: true }
+  assert.deepEqual(checkPage([cap], [item(1)]), []); assert.deepEqual(checkPage([cap], null), [])
+  assert.deepEqual(checkPage([cap], [item(0, 'Zero')]), ['menu entry "Zero": id 0 is not a whole number from 1 to 4294967295'])
+  assert.equal(checkPage([{ ...cap, colour: 9 }], [item(1), item(1)]).length, 2, 'the page\'s faults and the menu\'s')
 })

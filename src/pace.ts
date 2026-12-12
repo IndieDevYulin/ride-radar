@@ -14,10 +14,13 @@
 // small test pictures did, the dots move about a pixel at a time, close to a glide. If it takes the 0.8 s that was
 // assumed before the measurement, the rule gives a picture every 5 s by itself, which was the first plan.
 // A half that did not change is not sent at all (src/halves.ts), and a ring press asks for its picture at once.
+import { metricStep } from '../core/units.ts'
+
 export type Rhythm = 'paced' | 'steady' | 'fastest'
 
 /** the circle's radius in metres → seconds between pictures, for 'paced'. Buses in a wide circle (a small town, a
- *  suburb) drive faster than downtown ones, so the wait grows more slowly than the radius. */
+ *  suburb) drive faster than downtown ones, so the wait grows more slowly than the radius. A circle in feet or miles
+ *  takes the wait of the metric circle at its step (1,500 ft as 500 m, 1 mi as 2 km): it is at most a fifth smaller. */
 export const PACED_SEC: Record<number, number> = { 500: 2, 1000: 3, 2000: 4, 4000: 6, 8000: 8 }
 /** 'paced': the radio rests at least this many times as long as the last pictures took */
 export const REST = 3
@@ -31,7 +34,7 @@ export const RECENT = 5
 export function periodSec(rhythm: Rhythm, radiusM: number, tookMs: number[] = []): number {
   if (rhythm === 'fastest') return 1                      // every clock tick; the queue sends one picture at a time and drops the ones in between
   if (rhythm === 'steady') return 5                       // the first plan: fixed, whatever the circle and the glasses
-  const base = PACED_SEC[radiusM] ?? (radiusM > 8000 ? 8 : 2)
+  const step = metricStep(radiusM), base = PACED_SEC[step] ?? (step > 8000 ? 8 : 2)
   const recent = tookMs.slice(-RECENT).sort((a, b) => a - b), usual = recent.length ? recent[Math.floor(recent.length / 2)]! : 0
   return Math.min(LONGEST_SEC, Math.max(base, Math.ceil((REST * usual) / 1000)))
 }

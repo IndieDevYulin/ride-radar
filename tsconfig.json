@@ -18,5 +18,5 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["node", "bun", "vite/client"]
   },
-  "include": ["core", "src", "test", "demo", "scripts", "fixtures"]
+  "include": ["core", "src", "test", "demo", "scripts", "fixtures", "shots"]
 }

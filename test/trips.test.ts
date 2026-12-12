@@ -34,7 +34,9 @@ describe('where a vehicle is', () => {
   test('half-way through the time it is half-way along the path', () => {
     const [v] = vehiclesAt(segs, T + 60)
     expect(v!.lat).toBeCloseTo(37.005, 6); expect(v!.frac).toBe(0.5); expect(v!.state).toBe('moving'); expect(v!.etaSec).toBe(60)
-    expect(v!.to.name).toBe('B St'); expect(v!.later).toEqual([{ name: 'C St', at: T + 270 }])
+    expect(v!.to.name).toBe('B St'); expect(v!.toAt).toBe(T + 120); expect(v!.later).toEqual([{ name: 'C St', lat: C.lat, lon: C.lon, at: T + 270 }])
+    const [w] = vehiclesAt(segs, T + 130)                                                       // waiting at B: it reaches C next, at its own time
+    expect(w!.state).toBe('at stop'); expect(w!.to.name).toBe('C St'); expect(w!.toAt).toBe(T + 270); expect(w!.later).toEqual([])
   })
   test('a live delay moves the estimate: 60 s late, the same clock time finds it further back', () => {
     const late = parseSegments([piece('t1', A, B, 0, 120, 60)])

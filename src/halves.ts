@@ -10,7 +10,7 @@
 // Why a ticket: the shell keeps every picture file it has read for the app's whole life (they are few, in an app whose
 // pictures are files). A radar picture is new every few seconds, so the app keeps its own short list, and the shell
 // keeps only names.
-import type { Host, PageSpec } from './kit/transport.ts'
+import type { Host, MenuItem, PageSpec } from './kit/transport.ts'
 
 export interface Half { id: number; name: string }
 export interface Pair { top: Uint8Array; bottom: Uint8Array }
@@ -40,8 +40,9 @@ export function twoHalves(host: Host, d: HalvesDeps): Host & { forget: () => voi
   const made = <T>(p: Promise<T>): Promise<T> => { run++; forget(); return p }    // a new page: its image boxes are empty
   return {
     ...host,
-    createPage: (page: PageSpec) => made(host.createPage(page)),
-    rebuildPage: (page: PageSpec) => made(host.rebuildPage(page)),
+    // the app's entries in the glasses' own menu go with the page, untouched (a page made without them loses them)
+    createPage: (page: PageSpec, menu?: MenuItem[]) => made(host.createPage(page, menu)),
+    rebuildPage: (page: PageSpec, menu?: MenuItem[]) => made(host.rebuildPage(page, menu)),
     forget,
     async image(_id, _name, bytes) {
       const mine = ++run, ticket = dec.decode(bytes), pair = d.resolve(ticket), t0 = d.now(), sends: HalfSend[] = []

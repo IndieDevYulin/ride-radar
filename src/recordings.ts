@@ -7,7 +7,8 @@ import powellMarket from './recorded/powell-market.json'
 
 const RAW: Record<string, unknown> = { 'transitous-trips-powell-market.json': powellMarket }
 
-export const RECORDINGS: Recording[] = PLACES.map((place) => {
+// Marked pure, so that a build with the live source (src/config.ts, SOURCE 'live') leaves the answer out of the app.
+export const RECORDINGS: Recording[] = /* @__PURE__ */ PLACES.map((place) => {
   if (!(place.file in RAW)) throw new Error(`no recorded answer for ${place.id}`)
   return { place, raw: RAW[place.file] }
 })

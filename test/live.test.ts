@@ -5,8 +5,9 @@ import { page, start, tick } from '../core/app.ts'
 import { dist, toXY, type LatLon } from '../core/geo.ts'
 import { within } from '../core/radar.ts'
 import { vehiclesAt } from '../core/trips.ts'
+import { clockOf, cornerMark } from '../core/words.ts'
 import { PLACES } from '../fixtures/places.ts'
-import { IDENTITY_HEADER, LIVE, TRANSITOUS, TRIPS_PATH, USUAL_PER_HOUR, WORST_PER_HOUR, identity, liveSource, readAnswer, requestHeaders, tripsUrl, websiteOf } from '../src/live.ts'
+import { GRID_M, IDENTITY_HEADER, LIVE, LIVE_MARK, TRANSITOUS, snapCentre, TRIPS_PATH, USUAL_PER_HOUR, WORST_PER_HOUR, identity, liveSource, readAnswer, requestHeaders, tripsUrl, websiteOf } from '../src/live.ts'
 import type { Sight } from '../src/source.ts'
 import { fakeClock } from './kit/fakes.ts'
 import { recorded } from './load.ts'
@@ -18,6 +19,8 @@ const WHERE = { place: 'here', startedAt: 0 }, SITE = 'https://example.org/ride-
 /** a point `m` metres east of another */
 const east = (p: LatLon, m: number): LatLon => ({ lat: p.lat, lon: p.lon + m / (111_320 * Math.cos((p.lat * Math.PI) / 180)) })
 const lines = (s: Sight) => (s as { lines: string[] }).lines
+/** a moment as the lens writes it ("12:31pm"), in this machine's time zone as the phone's */
+const at = (ms: number) => clockOf(ms / 1000)
 
 function rig(o: { contact?: string; answer?: unknown; at?: number; centre?: LatLon | null; lens?: boolean } = {}) {
   const clock = fakeClock((o.at ?? sf.place.answeredAt) * 1000)
@@ -76,6 +79,33 @@ describe('the request', () => {
   })
 })
 
+describe('Transitous learns the position to about 100 m, the lens keeps the true one', () => {
+  const metres = (a: LatLon, b: LatLon) => dist(toXY(a, b))
+  test('a centre goes to the nearest point of the grid: never more than half a cell\'s diagonal away, and a grid point stays put', () => {
+    expect(GRID_M).toBe(100)
+    for (let i = 0; i < 2000; i++) {
+      const p = { lat: -60 + ((i * 7.31) % 120), lon: -180 + ((i * 13.7) % 360) }, g = snapCentre(p)
+      expect(metres(g, p)).toBeLessThanOrEqual((GRID_M / 2) * Math.SQRT2 + 1)
+      expect(snapCentre(g)).toEqual(g)
+    }
+  })
+  test('two wearers 30 m apart in one cell send the same request; the box is still 2 km wide around the grid point', () => {
+    const g = snapCentre(sf.place.centre), a = { lat: g.lat + 10 / 110_540, lon: g.lon }, b = east(a, 20)
+    expect(snapCentre(a)).toEqual(g); expect(snapCentre(b)).toEqual(g)
+    const ra = rig({ centre: a }), rb = rig({ centre: b })
+    return Promise.all([ra.step(), rb.step()]).then(() => {
+      expect(ra.net.calls[0]!.url).toBe(rb.net.calls[0]!.url)
+      expect(metres(ra.centreOf(ra.net.calls[0]!.url), g)).toBeLessThan(2); expect(ra.halfOf(ra.net.calls[0]!.url)).toBe(1000)
+    })
+  })
+  test('what the request carries is the grid point, what the lens is centred on is the phone\'s position', async () => {
+    const p = east(sf.place.centre, 37), r = rig({ centre: p }); await r.step()
+    const sent = r.centreOf(r.net.calls[0]!.url)
+    expect(metres(sent, p)).toBeGreaterThan(1); expect(metres(sent, p)).toBeLessThan(72)
+    expect((r.sight() as Answer).place.centre).toEqual(p)
+  })
+})
+
 describe('without a website to name, nothing is asked', () => {
   test('an empty contact, an e-mail address, a plain host: no request, no question to the phone, and the lens says so', async () => {
     for (const contact of ['', '   ', 'radar@example.org', 'mailto:radar@example.org', 'example.org', 'http://example.org']) {
@@ -115,11 +145,11 @@ describe('nothing is asked while the app is not on the lens', () => {
 describe('on the lens, with a website to name', () => {
   test('the first step asks the phone where it is, then Transitous once, naming the app', async () => {
     const r = rig()
-    expect(r.sight()).toEqual({ kind: 'none', lines: ['Asking Transitous for', 'rides near you...'] })
+    expect(r.sight()).toEqual({ kind: 'none', lines: ['Waiting for your', 'position from the', 'phone...'] })
     expect(await r.step()).toBe(true)
     expect(r.phone.asked).toBe(1); expect(r.net.calls.length).toBe(1)
     const t0 = sf.place.answeredAt
-    expect(r.net.calls[0]!.url).toBe(tripsUrl(sf.place.centre, 1000, t0, t0 + LIVE.windowSec))
+    expect(r.net.calls[0]!.url).toBe(tripsUrl(snapCentre(sf.place.centre), 1000, t0, t0 + LIVE.windowSec))
     expect(r.net.calls[0]!.headers).toEqual({ 'User-Agent': 'RideRadar/0.1.0 (+https://example.org/ride-radar)' })
     expect(r.source.asked()).toEqual([r.net.calls[0]!.url])
   })
@@ -127,10 +157,10 @@ describe('on the lens, with a website to name', () => {
     const r = rig(); await r.step()
     const s = r.sight() as Answer, t0 = sf.place.answeredAt
     expect(s.kind).toBe('answer'); expect(s.lap).toBe(0); expect(s.t).toBe(r.clock.now() / 1000); expect(s.segs).toEqual(sf.segs)
-    expect(s.place).toEqual({ id: 'here', name: 'Near you', centre: sf.place.centre, source: 'Transitous', answeredAt: t0, until: t0 + 300 })
+    expect(s.place).toEqual({ id: 'here', name: 'Near you', centre: sf.place.centre, source: 'LIVE', answeredAt: t0, until: t0 + 300 }); expect(s.note).toBeUndefined()
     const p = page(tick(start(s.place), s.place, s.segs, s.t), s.place, s.segs)
-    expect(p.placed.length).toBeGreaterThanOrEqual(3); expect(p.texts.at(-1)!.text).toMatch(/^Transitous - \d+ s old$/)
-    expect(r.source.kind).toBe('live'); expect(r.source.mark).toBeNull(); expect(r.source.places).toEqual([])
+    expect(p.placed.length).toBeGreaterThanOrEqual(3); expect(cornerMark(s.place.source, s.place.answeredAt, p.ageSec, s.place.zone)).toBeNull(); expect(p.old).toBe(false)
+    expect(r.source.kind).toBe('live'); expect(r.source.mark).toBe('LIVE'); expect(LIVE_MARK).toBe('LIVE'); expect(r.source.places).toEqual([])
   })
   test('one answer moves the dots for 170 s: no second request before, whatever the ring and the clock do', async () => {
     const r = rig(); await r.step()
@@ -141,9 +171,12 @@ describe('on the lens, with a website to name', () => {
     expect(r.net.calls.length).toBe(2); expect(r.gaps()[0]).toBeGreaterThanOrEqual(LIVE.askAgainSec)
   })
   test('the new answer comes before the lens would call the old one OLD', async () => {
-    const r = rig(); const ages: string[] = []
-    for (let s = 0; s < 400; s++) { await r.step(); const x = r.sight() as Answer; ages.push(page(tick(start(x.place), x.place, x.segs, x.t), x.place, x.segs).texts.at(-1)!.text); r.clock.asleep(900) }
-    expect(ages.some((a) => a.startsWith('OLD'))).toBe(false); expect(ages).toContain('Transitous - 3 min old'); expect(r.net.calls.length).toBe(3)
+    const r = rig(); const ages: number[] = []
+    for (let s = 0; s < 400; s++) {
+      await r.step(); const x = r.sight() as Answer, p = page(tick(start(x.place), x.place, x.segs, x.t), x.place, x.segs)
+      expect(p.old).toBe(false); expect(p.texts.map((b) => b.text).join(' ')).not.toMatch(/OLD/); ages.push(x.t - x.place.answeredAt); r.clock.asleep(900)
+    }
+    expect(Math.max(...ages)).toBeGreaterThanOrEqual(150); expect(r.net.calls.length).toBe(3)      // an answer is used until it is nearly three minutes old
   })
   test('never two requests at once', async () => {
     const r = rig()
@@ -214,13 +247,13 @@ describe('the wearer moves', () => {
     expect(r.net.calls.length).toBe(1)                                                    // not yet: the gap
     await r.live(30)
     expect(r.net.calls.length).toBe(2); expect(r.gaps()[0]).toBeGreaterThanOrEqual(LIVE.gapSec); expect(r.gaps()[0]).toBeLessThan(LIVE.askAgainSec)
-    expect(dist(toXY(r.centreOf(r.net.calls[1]!.url), east(sf.place.centre, 600)))).toBeLessThan(3)
+    expect(dist(toXY(r.centreOf(r.net.calls[1]!.url), east(sf.place.centre, 600)))).toBeLessThan(72)       // the grid: ~100 m
   })
   test('outside the answer\'s area altogether, nothing is drawn from it: the lens says so', async () => {
     const r = rig(); await r.live(5)
     r.net.mode = 'offline'; r.phone.centre = east(sf.place.centre, 1500)
     await r.live(40)
-    expect(r.sight().kind).toBe('none'); expect(lines(r.sight()).slice(0, 2)).toEqual(['You have left the area', 'of the last answer.']); expect(lines(r.sight())[2]).toMatch(/^Next try \d\d:\d\d\.$/)
+    expect(r.sight().kind).toBe('none'); expect(lines(r.sight()).slice(0, 2)).toEqual(['You have left the area', 'of the last answer.']); expect(lines(r.sight())[2]).toMatch(/^Next try \d{1,2}:\d\d[ap]m\.$/)
   })
   test('a phone that loses its position for a while: the wearer stays where they were last seen', async () => {
     const r = rig(); await r.live(5)
@@ -237,32 +270,80 @@ describe('when Transitous does not answer', () => {
     r.clock.asleep(200_000); expect(await r.step()).toBe(true)
     const s = r.sight() as Answer
     expect(s.kind).toBe('answer'); expect(s.place.answeredAt).toBe(sf.place.answeredAt)
-    expect(page(tick(start(s.place), s.place, s.segs, s.t), s.place, s.segs).texts.at(-1)!.text).toBe('OLD: Transitous 3 min')
+    const p = page(tick(start(s.place), s.place, s.segs, s.t), s.place, s.segs)
+    expect(p.old).toBe(true); expect(cornerMark(s.place.source, s.place.answeredAt, p.ageSec, s.place.zone)).toBe(`${clockOf(sf.place.answeredAt)}, 3 min old`); expect(p.texts.map((b) => b.text).join('\n')).not.toMatch(/OLD/)
+    // and the line under the list says the update failed, and when the next try is: two minutes after this one
+    expect(s.note).toBe(`No update. Retry ${at(r.net.calls[1]!.at + 120_000)}`); expect(s.note!.length).toBeLessThanOrEqual(24)
   })
-  test('past the answer\'s span nothing is drawn from it: the lens says since when, and when the next try is', async () => {
+  test('each failed try names the next one, 2, 4, 8, then 16 minutes later; a good answer takes the note away', async () => {
+    const r = rig(); await r.step()
+    r.net.mode = 503; const tries: number[] = []
+    r.clock.asleep(LIVE.askAgainSec * 1000)
+    for (let s = 0; s < 3600 && r.net.calls.length < 6; s++) {
+      const n = r.net.calls.length; await r.step('tick', 100)
+      if (r.net.calls.length > n) tries.push(r.net.calls.at(-1)!.at)
+      r.clock.asleep(900)
+    }
+    const waits = [2, 4, 8, 16, 16]
+    expect(tries.slice(1).map((t, i) => Math.round((t - tries[i]!) / 60_000))).toEqual(waits.slice(0, tries.length - 1))
+    // the words at the last failure: nothing is drawn any more (the answer's span is over), and the next try is named
+    const last = tries.at(-1)!, wait = waits[Math.min(tries.length - 1, waits.length - 1)]!
+    expect(lines(r.sight())).toEqual(['Live feed offline.', 'Check phone internet.', `Last update ${at(sf.place.answeredAt * 1000 + 50)}.`, `Retrying at ${at(last + wait * 60_000)}.`])
+    r.net.mode = 'ok'; r.clock.asleep(wait * 60_000); await r.step()
+    expect(r.sight().kind).toBe('answer'); expect((r.sight() as Answer).note).toBeUndefined()
+  })
+  test('off the lens with an answer: the radar stays, and the line under the list tells the wearer how to resume', async () => {
+    const r = rig(); await r.step()
+    r.source.onLens(false, 'no glasses'); expect((r.sight() as Answer).note).toBe('Paused. Check glasses.')
+    r.source.onLens(false, 'app exited'); expect((r.sight() as Answer).note).toBe('Paused. Reopen app.')
+    r.source.onLens(true); expect((r.sight() as Answer).note).toBeUndefined()
+    // and once the answer's five minutes are over while nothing is asked: clear troubleshooting instructions
+    r.source.onLens(false, 'no glasses'); r.clock.asleep((LIVE.windowSec + 5) * 1000)
+    expect(lines(r.sight())).toEqual(['Glasses disconnected.', 'Check Bluetooth in the', 'Even app, then reopen', 'Ride Radar to resume.'])
+    for (const l of lines(r.sight())) expect(l.length).toBeLessThanOrEqual(24)
+    r.source.onLens(false, 'app exited')
+    expect(lines(r.sight())).toEqual(['Ride Radar closed.', 'Reopen Ride Radar in', 'the Even app to', 'resume live updates.'])
+    for (const l of lines(r.sight())) expect(l.length).toBeLessThanOrEqual(24)
+  })
+  test('off the lens with nothing yet: the lens tells the wearer how to connect; at the very start it says it waits for the position', async () => {
+    const fresh = rig({ lens: false })
+    expect(lines(fresh.sight())).toEqual(['Waiting for your', 'position from the', 'phone...'])
+    fresh.source.onLens(false, 'no glasses')
+    expect(lines(fresh.sight())).toEqual(['Connect your glasses.', 'Open Ride Radar on', 'your G2 glasses to', 'start live updates.'])
+    for (const l of lines(fresh.sight())) expect(l.length).toBeLessThanOrEqual(24)
+    fresh.source.onLens(false, 'app exited')
+    expect(lines(fresh.sight())).toEqual(['Ride Radar closed.', 'Reopen Ride Radar in', 'the Even app to', 'resume live updates.'])
+    for (const l of lines(fresh.sight())) expect(l.length).toBeLessThanOrEqual(24)
+  })
+  test('past the answer\'s span nothing is drawn from it: the lens says offline, when last updated, and when the next try is', async () => {
     const r = rig(); await r.step()
     r.net.mode = 'offline'
     r.clock.asleep((LIVE.windowSec + 5) * 1000); await r.step()
     const s = r.sight()
     expect(s.kind).toBe('none')
-    expect(lines(s)[0]).toBe('No new answer from'); expect(lines(s)[1]).toMatch(/^Transitous since \d\d:\d\d\.$/); expect(lines(s)[2]).toMatch(/^Next try \d\d:\d\d\.$/)
+    expect(lines(s)).toEqual(['Live feed offline.', 'Check phone internet.', `Last update ${at(r.net.calls[0]!.at + 50)}.`, `Retrying at ${at(r.net.calls[1]!.at + 120_000)}.`])
+    for (const l of lines(s)) expect(l.length).toBeLessThanOrEqual(24)
   })
-  test('with no answer ever, the lens says so and names the next try', async () => {
+  test('with no answer ever, the lens gives clear troubleshooting steps and names the next try', async () => {
     const r = rig(); r.net.mode = 'offline'
     expect(await r.step()).toBe(true)
-    expect(lines(r.sight()).slice(0, 2)).toEqual(['No answer from', 'Transitous.']); expect(lines(r.sight())[2]).toMatch(/^Next try \d\d:\d\d\.$/)
+    expect(lines(r.sight())).toEqual(['Cannot load transit', 'data. Check phone', 'internet connection.', `Retrying at ${at(r.net.calls[0]!.at + 120_000)}.`])
+    for (const l of lines(r.sight())) expect(l.length).toBeLessThanOrEqual(24)
   })
   test('a request that hangs is given up after 8 s and counts as a failure', async () => {
     const r = rig(); r.net.mode = 'hang'
     const asking = r.source.step(r.clock.now(), 'tick')
     await r.clock.run(LIVE.timeoutMs - 100); expect(r.sight()).toEqual({ kind: 'none', lines: ['Asking Transitous for', 'rides near you...'] })
     await r.clock.run(200); expect(await asking).toBe(true)
-    expect(r.net.calls.length).toBe(1); expect(lines(r.sight())[0]).toBe('No answer from')
+    expect(r.net.calls.length).toBe(1); expect(lines(r.sight())[0]).toBe('Cannot load transit')
     r.clock.asleep(60_000); await r.step(); expect(r.net.calls.length).toBe(1)             // not before two minutes have passed
   })
-  test('a refusal (429) and an error page are failures, never an empty street', async () => {
+  test('a refusal (429) and an error page are failures, never an empty street; the lens gives calm troubleshooting steps', async () => {
     const limited = rig(); limited.net.mode = 429
-    await limited.step(); expect(limited.sight().kind).toBe('none'); expect(limited.net.calls.length).toBe(1)
+    await limited.step(); expect(limited.sight().kind).toBe('none'); expect(limited.net.calls.length).toBe(1); expect(lines(limited.sight()).slice(0, 3)).toEqual(['Cannot load transit', 'data. Check phone', 'internet connection.'])
+    // the shape of Transitous's own error answer (seen 2026-12-10, a request without "max": 400 and this body)
+    const bad = rig({ answer: { error: 'missing parameter: max' } })
+    await bad.step(); expect(bad.sight().kind).toBe('none'); expect(lines(bad.sight()).slice(0, 3)).toEqual(['Cannot load transit', 'data. Check phone', 'internet connection.'])
     const page = rig({ answer: { error: 'maintenance' } })
     await page.step(); expect(page.sight().kind).toBe('none'); expect(page.net.calls.length).toBe(1)
   })
@@ -273,14 +354,15 @@ describe('the phone\'s position', () => {
     const r = rig({ centre: null })
     expect(await r.step()).toBe(true)
     expect(r.net.calls).toEqual([]); expect(r.phone.asked).toBe(1)
-    expect(r.sight()).toEqual({ kind: 'none', lines: ['No position from the', 'phone. Allow location', 'for Ride Radar in the', 'Even app.'] })
+    expect(r.sight()).toEqual({ kind: 'none', lines: ['Location is off.', 'Allow location for', 'Ride Radar in the Even', 'app, or pin a stop on', 'your phone.'] })
+    for (const l of lines(r.sight())) expect(l.length).toBeLessThanOrEqual(24)
     r.clock.asleep(10_000); expect(await r.step()).toBe(false); expect(r.phone.asked).toBe(1)
     r.phone.centre = sf.place.centre; r.clock.asleep(10_000)
     expect(await r.step()).toBe(true); expect(r.phone.asked).toBe(2); expect(r.net.calls.length).toBe(1); expect(r.sight().kind).toBe('answer')
   })
   test('a phone that breaks while it is asked does not break the app, and nothing is asked of Transitous', async () => {
     const r = rig(); r.phone.breaks = true
-    expect(await r.step()).toBe(true); expect(r.net.calls).toEqual([]); expect(lines(r.sight())[0]).toBe('No position from the')
+    expect(await r.step()).toBe(true); expect(r.net.calls).toEqual([]); expect(lines(r.sight())[0]).toBe('Location is off.')
     r.phone.breaks = false; r.clock.asleep(20_000)
     expect(await r.step()).toBe(true); expect(r.net.calls.length).toBe(1)
   })

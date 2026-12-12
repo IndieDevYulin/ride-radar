@@ -1,7 +1,7 @@
 // source — the one seam between the radar and its data. Two sources stand behind it:
 //   recorded (this file)   the answer shipped in the app, replayed on the wall clock at its standing points. No network.
-//   live (src/live.ts)     Transitous "map/trips" around the wearer's position. Written and tested against the recorded
-//                          answers only; not in the 0.1.0 build (src/config.ts, SOURCE).
+//   live (src/live.ts)     Transitous "map/trips" around the wearer's position. The source of the built app
+//                          from 0.3.0 (src/config.ts, SOURCE); until 0.2.0 it was the recorded one.
 // The app (src/run.ts) asks a source two things: what there is to see at this moment (sight), and to do whatever is due
 // (step). It never knows which source it has.
 import type { Place } from '../core/app.ts'
@@ -18,27 +18,36 @@ export type Sight =
       t: number
       /** how many times the replay has started over (live: 0). When it changes, the radius is chosen afresh */
       lap: number
+      /** one short line about the data while it is drawn ("No update. Retry 12:31pm"): it takes the legend's place on
+       *  the lens and stands over the list on the phone page. Absent: nothing to say */
+      note?: string
     }
   /** nothing to draw: up to five short lines for the lens that say why and what happens next */
   | { kind: 'none'; lines: string[] }
 
-/** What the app remembers about where it is in a source: a place by its name, and when its replay began. */
-export interface Where { place: string; startedAt: number }
+/** A place the wearer pinned the radar to (0.4.0): a stop of an answer, or where the wearer stood. Kept only in the
+ *  app's saved state on the phone. */
+export interface Pin { name: string; lat: number; lon: number }
+/** What the app remembers about where it is in a source: a place by its name, and when its replay began; from 0.4.0
+ *  the pin, when one is set (a live source then centres on it and asks the phone nothing), and the wearer's radius
+ *  (a step of the unit's ladder, core/units.ts; a live source sizes its box to cover it). */
+export interface Where { place: string; startedAt: number; pin?: Pin; circle?: number }
 export type Why = 'tick' | 'wake' | 'gesture'
 
 export interface Source {
   kind: 'recorded' | 'live'
   /** a word for the picture's corner that says what the data is ("RECORDED"), or null */
   mark: string | null
-  /** the places the phone page offers; a live source has none (the wearer is where they are) */
+  /** the places the phone page offers; a live source has none (the wearer is where they are, or at a pin) */
   places: { id: string; name: string; note: string; recordedAt: number }[]
   sight(now: number, where: Where): Sight
   /** Do what is due at `now` (a live source asks again; a recording has nothing to do). Resolves true when what
-   *  sight() returns has changed. Never throws. */
-  step(now: number, why: Why): Promise<boolean>
-  /** whether the app is on the lens now: the glasses hold its page, the phone page is awake, the host has not said
-   *  the app exited. A live source asks nothing while it is not. It starts as not on the lens */
-  onLens(on: boolean): void
+   *  sight() returns has changed. Never throws. `where`: the app's state, for its pin and radius */
+  step(now: number, why: Why, where?: Where): Promise<boolean>
+  /** whether the app is on the lens now: the glasses hold its page and the host has not said the app exited. A live
+   *  source asks nothing while it is not. It starts as not on the lens. `why`, when it is not: which of the two, in a
+   *  few words ("no glasses", "app exited") */
+  onLens(on: boolean, why?: string): void
 }
 
 // ---------- the recorded source ----------
@@ -48,7 +57,7 @@ export interface Recording {
   place: Place & { note: string; fetchedAt: number }
   raw: unknown
 }
-/** What the lens says in place of the service's name. The age line then reads "RECORDED - 42 s old". */
+/** What the lens says in place of the service's name. The picture's corner then reads "RECORDED 11:52am". */
 export const RECORDED = 'RECORDED'
 
 /** The moment of the replay at wall-clock time `now`, for a replay that began at `startedAt`: it runs from the answer's
@@ -70,8 +79,8 @@ export function recordedSource(recordings: Recording[]): Source {
     places: recordings.map((r) => ({ id: r.place.id, name: r.place.name, note: r.place.note, recordedAt: r.place.fetchedAt })),
     sight(now, where) {
       const r = recordings.find((x) => x.place.id === where.place) ?? recordings[0]!
-      const { id, name, centre, answeredAt, until } = r.place
-      return { kind: 'answer', place: { id, name, centre, answeredAt, until, source: RECORDED }, segs: segsOf(r), ...replayAt(r.place, where.startedAt, now) }
+      const { id, name, centre, answeredAt, until, zone } = r.place
+      return { kind: 'answer', place: { id, name, centre, answeredAt, until, source: RECORDED, ...(zone ? { zone } : {}) }, segs: segsOf(r), ...replayAt(r.place, where.startedAt, now) }
     },
     step: async () => false,
     onLens: () => {},

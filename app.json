@@ -2,13 +2,23 @@
   "package_id": "com.indiedevyulin.rideradar",
   "edition": "202601",
   "name": "Ride Radar",
-  "version": "0.1.0",
+  "version": "0.4.1",
   "min_app_version": "2.2.10",
   "min_sdk_version": "0.0.16",
   "tagline": "Buses, trams and trains near you, dots on a radar",
-  "description": "Every bus, tram and train near you as a dot on a north-up radar, with the nearest ones named beside it. Version 0.1.0 replays one RECORDED answer of the Transitous service (downtown San Francisco, 8 December 2026), seen from two street corners: nothing is live, and the app makes no network request. Every dot is an estimate between two stops, from the timetable and the operator's delay, never a GPS fix. The age of the answer is always on the lens. Data: Transitous and the transit operators it gathers, https://transitous.org/sources/ . Paths between stops can come from OpenStreetMap, (c) OpenStreetMap contributors. Open source, MIT licence.",
+  "description": "Ride Radar shows every bus, tram and train near you on a north-up radar on your glasses, with N/E/W/S orientation ticks, directional vehicle heading pointers, persistent route lines, and stop squares. You are the cross in the middle; beside the radar, rides coming to a stop near you come first, and rides that have passed come last.\n\nSwitch between unified Rides, Routes, and Stations views from the glasses' menu or the Even-styled mobile companion - both stay two-way synced as you scroll, watch a line, or pin a station. Tap any ride, route, or station to open its detail view with matching actions: Watch/Stop watching, Nearby stations, Pin radar here/Center on me, or Walk via Google Maps or Apple Maps on your phone. Also adjust Radius (auto or fixed 1,500 ft to 4 mi / 500 m to 8 km), toggle Vehicles/Stops/Routes Layers, and switch Units (feet or meters). When pinned, a You marker on the phone radar shows your position relative to the pin.\n\nVersion 0.4.1 runs on LIVE data from Transitous, a community-run service gathering operator timetables and live delays worldwide. While the glasses show Ride Radar, it refreshes about every three minutes (never twice within two minutes), including when your phone is locked. Nothing is asked when the app is closed or glasses are disconnected.\n\nEvery dot is an estimate between two stops, never a GPS fix. A hollow marker is scheduled, not tracked.\n\nPermissions: location to center the radar on you (not read while pinned) and network access to Transitous only. No account, no sign-in, no server of ours: nothing about you is collected.\n\nData: Transitous, https://transitous.org/sources/ . Map paths may come from OpenStreetMap, (c) OpenStreetMap contributors. Open source, MIT licence: https://github.com/IndieDevYulin/ride-radar",
   "author": "IndieDevYulin",
   "entrypoint": "index.html",
-  "permissions": [],
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Asks the Transitous service (api.transitous.org) for the buses, trams and trains around you, while the glasses show the app: about once every three minutes, never twice within two minutes.",
+      "whitelist": ["https://api.transitous.org"]
+    },
+    {
+      "name": "location",
+      "desc": "Your position, read while the glasses show the app, so the radar is centred on you and Transitous is asked for the rides around you. Not read while you pin the radar to a place. Not kept."
+    }
+  ],
   "supported_languages": ["en"]
 }

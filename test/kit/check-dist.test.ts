@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 // @ts-expect-error a plain .mjs script, no types
-import { AUTHOR, checkDist } from '../../scripts/kit/check-dist.mjs'
+import { AUTHOR, checkDist, DIST_MAX } from '../../scripts/kit/check-dist.mjs'
 
 const root = new URL('../..', import.meta.url).pathname
 const sdk = JSON.parse(readFileSync(join(root, 'node_modules/@evenrealities/even_hub_sdk/package.json'), 'utf8')).version as string
@@ -69,4 +69,13 @@ test('no secrets in the pack: a key written into the code stops the pack (was: n
   ] as const) assert.match(app({ js }).join('|'), what, js)
   assert.match(app({ files: { '.env': 'KEY=1' } }).join('|'), /dist holds a \.env file/)
   for (const fine of ['const apiKey = getKey()', 'const task = "skim-the-surface-of-the-broth-twice"', 'const token = ""', 'headers: { authorization: user.token }']) assert.deepEqual(app({ js: fine }), [], fine)
+})
+
+test('dist is held under 2 MB, unless the app\'s package.json raises it (lensKit.distMaxBytes): an app whose pictures are content may need more', () => {
+  const big = { 'big.bin': 'x'.repeat(DIST_MAX) }
+  assert.equal(DIST_MAX, 2_000_000)
+  assert.ok(app({ files: big }).some((p) => /should be well under 2 MB/.test(p)), 'over 2 MB with no setting')
+  assert.deepEqual(app({ files: big, pkg: { lensKit: { distMaxBytes: 5_000_000 } } }), [], 'under the app\'s own limit')
+  assert.ok(app({ files: big, pkg: { lensKit: { distMaxBytes: 2_000_010 } } }).some((p) => /well under 2000010 bytes \(package.json lensKit.distMaxBytes\)/.test(p)), 'over the app\'s own limit')
+  for (const v of [1_000_000, 60_000_000, 2.5e6 + 0.5, '5000000']) assert.ok(app({ pkg: { lensKit: { distMaxBytes: v } } }).some((p) => /lensKit.distMaxBytes .*: a whole number of bytes/.test(p)), `refused: ${v}`)
 })

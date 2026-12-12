@@ -15,13 +15,16 @@
 //                                counts ticks, so nothing is lost; a tick that comes WAKE_MS or more after the one before
 //                                means the page slept: def.wake() says so in the state, everything is sent again, and when
 //                                the host has dropped the page meanwhile, the page is made again
+//   the glasses' own menu        an app may put entries of its own into the menu the glasses open on a tap and then a hold
+//                                (def.menu). They go with every page that is made; when they change, the page is made
+//                                again with the new ones; a pick comes back by menu(id) and def.menuPick() answers it
 // A view on another layout than the one the host holds rebuilds the page with that view's text, then sends its picture.
 //
 // A bridge is not yet glasses. In a plain desktop browser the SDK's waitForEvenAppBridge() resolves at once, and its bridge
 // refuses every call ("invalid", false). So the glasses count as there only when the bridge has taken a page from us. Until
 // then the phone page runs alone on the browser's storage, says so once, and the bridge is tried again every REPAIR_MS,
 // quietly: real glasses that were not ready are picked up then, and the state saved on them is read.
-import { checkPage, imageQueue, playLoop, saver, textSender, within, type Host, type ImageSendRecord, type PageSpec, type Sleep } from './transport.ts'
+import { checkMenu, checkPage, imageQueue, playLoop, saver, textSender, within, type Host, type ImageSendRecord, type MenuItem, type PageSpec, type Sleep } from './transport.ts'
 import { span } from './timers.ts'
 
 export type Gesture = 'up' | 'down' | 'tap'
@@ -35,10 +38,18 @@ export interface View {
   layout: string
   /** the text of that layout's text boxes, by box name */
   text: Record<string, string>
-  /** the picture for the layout's image box. Null or absent: the app's blank picture (AppDef.blank) */
+  /** items for a native ListBox in the layout, when the layout uses one */
+  list?: string[]
+  /** key controlling when a native ListBox rebuilds the page (defaults to JSON.stringify(list) when list is set) */
+  listKey?: string
+  /** the picture for the layout's image box, or for its first one. Null or absent: the app's blank picture (AppDef.blank) */
   picture?: Picture | null
+  /** a layout with several image boxes: the picture of each, by the box's name. The first box may be named here in place of
+   *  `picture`. A box that is not named is sent nothing, and a box that was never sent may show anything: name a picture for
+   *  every box, a blank one of the box's size where it is empty */
+  pictures?: Record<string, Picture | null>
 }
-/** Frames played one after another in the layout's image box (transport.ts, playLoop). */
+/** Frames played one after another in the layout's image box, its first when it has several (transport.ts, playLoop). */
 export interface Loop<S> {
   /** the frame to show now, or null when the state shows no loop */
   frame: (s: S, now: number) => (Picture & { slotMs: number }) | null
@@ -48,8 +59,9 @@ export interface Loop<S> {
   advance: (s: S, ms: number | null) => S
 }
 export interface AppDef<S> {
-  /** the page layouts by name: the boxes, given the texts. Each has exactly one capture box, and at most one image box */
-  layouts: Record<string, (text: Record<string, string>) => PageSpec>
+  /** the page layouts by name: the boxes, given the texts. Each has exactly one capture box, and at most four image boxes
+   *  (View.pictures names their pictures; one picture is sent at a time, whatever its box) */
+  layouts: Record<string, (text: Record<string, string>, list?: string[]) => PageSpec>
   /** the first screen. It goes up at once, before anything is read, so its text must not be empty: never a black lens */
   first: View
   /** sent when a layout has an image box and the view names no picture (an image box that was never sent may show anything) */
@@ -63,7 +75,7 @@ export interface AppDef<S> {
   /** a saved string back into a state; anything missing or broken must fall back to start values, never throw */
   restore: (raw: string | null, now: number) => S
   save: (s: S) => string
-  gesture: (s: S, g: Gesture, now: number) => S
+  gesture: (s: S, g: Gesture, now: number, index?: number) => S
   /** double tap: the state one level up, or null at the root (the shell then asks the host for the exit dialog).
    *  Absent: every double tap is at the root */
   back?: (s: S, now: number) => S | null
@@ -73,6 +85,17 @@ export interface AppDef<S> {
   wake: (s: S, away: number) => S
   view: (s: S, now: number) => View
   loop?: Loop<S>
+  /** The app's entries in the glasses' own menu (Even's contextual menu: a tap, then a hold), for a state. None, or an
+   *  empty list: the app has no entries. At most ten, each with an id of its own (a whole number from 1) and a name of at
+   *  most 32 bytes (transport.ts, checkMenu); entries that break a rule are left out, all of them, and the notes say so.
+   *  They go with every page that is made. When they change (another name, another id, another order) the page is made
+   *  again with the new ones, so a name can say what a pick does now ("Units: use feet"). Making the page again
+   *  empties its image boxes and every picture is sent again: do not let the entries change with the clock */
+  menu?: (s: S, now: number) => MenuItem[]
+  /** A pick in that menu: the state after it. `id` is the picked entry's. A pick may come late, after the entries have
+   *  changed: give each thing a pick can do an id of its own, so that a late pick still does what its entry said.
+   *  Absent: a pick changes nothing */
+  menuPick?: (s: S, id: number, now: number) => S
 }
 export interface ShellDeps {
   now: () => number
@@ -82,9 +105,10 @@ export interface ShellDeps {
   png: (file: string) => Promise<Uint8Array>
   /** where the state is kept when there are no glasses (a plain browser) */
   local: { read: () => string | null; write: (v: string) => void }
-  /** the phone page. `glasses` is told true when the glasses have taken our page, and false when the phone page runs alone
+  /** the phone page. `preview` gets every picture that is sent; `box` is the image box's name when it is not the layout's
+   *  first. `glasses` is told true when the glasses have taken our page, and false when the phone page runs alone
    *  (no bridge, or a bridge that takes nothing): the page's own keys should work only then */
-  ui: { lens: (v: View) => void; preview: (png: Uint8Array) => void; note: (s: string) => void; sent: (r: ImageSendRecord) => void; glasses?: (on: boolean) => void }
+  ui: { lens: (v: View) => void; preview: (png: Uint8Array, box?: string) => void; note: (s: string) => void; sent: (r: ImageSendRecord) => void; glasses?: (on: boolean) => void }
 }
 
 export const WAKE_MS = 10000     // no clock tick for this long: the page was asleep
@@ -108,14 +132,21 @@ export function createShell<S>(def: AppDef<S>, d: ShellDeps) {
   let remadeAt = 0        // when the page was last made again because its texts were refused
   let tickedAt = 0        // the last clock tick; a long silence before the next one means the page was asleep
   let layoutUp: string | null = null                          // the layout of the page the host holds
-  let imageBox: { id: number; name: string } | null = null    // …and its image box
+  let menuUp = ''                                             // …and the menu entries that went with it (menuKey)
+  let listUp = ''                                             // …and the native list items that went with it (listKeyOf)
+  let imageBox: { id: number; name: string } | null = null    // …its image box (the first, when it has several)
+  const moreBoxes = new Map<string, number>()                 // …and its other image boxes: name → id
   const early: ((s: S) => S)[] = []                           // update() calls that came before the saved state was read
   const note = (s: string) => d.ui.note(s)
 
   const text = textSender({ sleep: d.sleep, timeoutMs: CALL_MS, send: async (id, name, c) => (host && pageUp ? host.text(id, name, c) : true),
     onFail: (name, why) => { dirty = true; note(`text ${name}: ${why}`) } })
   const images = imageQueue({ now: d.now, sleep: d.sleep, onSend: (r) => d.ui.sent(r),
-    send: async (png, _key) => { d.ui.preview(png); const b = imageBox; return host && pageUp && b ? host.image(b.id, b.name, png) : 'success' } })
+    send: async (png, _key, box) => {
+      const b = box ? (moreBoxes.has(box) ? { id: moreBoxes.get(box)!, name: box } : null) : imageBox
+      d.ui.preview(png, box || undefined)
+      return host && pageUp && b ? host.image(b.id, b.name, png) : 'success'
+    } })
   const store = saver({ sleep: d.sleep, timeoutMs: CALL_MS, onFail: (why) => { dirty = true; note(`save: ${why}`) },
     write: async (v) => { if (host && made) return host.write(def.saveKeys[0]!, v); d.local.write(v); return true } })
 
@@ -129,10 +160,15 @@ export function createShell<S>(def: AppDef<S>, d: ShellDeps) {
   const viewNow = (): View => (ready ? def.view(state, d.now()) : def.first)
   const specOf = (v: View): PageSpec => {
     const f = def.layouts[v.layout]
-    if (f) return f(v.text)
+    if (f) return f(v.text, v.list)
     note(`the app has no layout "${v.layout}"`)
-    return def.layouts[def.first.layout]!(def.first.text)
+    return def.layouts[def.first.layout]!(def.first.text, def.first.list)
   }
+
+  // the app's menu entries for the present state, and one string that is the same exactly when two lists are
+  const menuNow = (): MenuItem[] => def.menu?.(state, d.now()) ?? []
+  const menuKey = (m: MenuItem[]): string => JSON.stringify(m.map((i) => [i.id, i.name]))
+  const listKeyOf = (v: View): string => (v.listKey != null ? v.listKey : v.list ? JSON.stringify(v.list) : '')
 
   let looping = false, wakeLoop: (() => void) | null = null
   function startLoop(): void {
@@ -159,17 +195,23 @@ export function createShell<S>(def: AppDef<S>, d: ShellDeps) {
     if (!ready || stopped) return
     const v = def.view(state, d.now())
     d.ui.lens(v)
-    if (host && pageUp && v.layout !== layoutUp) {     // another layout: the page is rebuilt with this view's text, then show() runs again for the picture
+    // another layout, or other menu entries: the page is rebuilt with this view's text and the present entries, then
+    // show() runs again for the picture
+    if (host && pageUp && (v.layout !== layoutUp || listKeyOf(v) !== listUp || (def.menu != null && menuKey(menuNow()) !== menuUp))) {
       pageUp = false
       void raise().then((ok) => { if (ok) show() })
       return
     }
     const spec = specOf(v)
     for (const b of spec) if (b.kind === 'text' && !b.capture) text.set(b.id, b.name, b.content)
+    const boxes = spec.filter((b) => b.kind === 'image'), first = boxes[0]
+    const told = (key: string) => (o: { status: string; error?: string }) => { if (o.status === 'failed') { dirty = true; note(`picture ${key}: ${o.error}`) } }
+    // the other image boxes of the layout, each with the picture the view names for it
+    for (const b of boxes.slice(1)) { const p = v.pictures?.[b.name]; if (p) void images.show(p.key, () => bytes(p.file), b.name).then(told(p.key)) }
     if (def.loop?.frame(state, d.now())) { startLoop(); return }       // the loop sends its frames itself, one per slot
-    const pic = v.picture ?? def.blank
-    if (!pic || !spec.some((b) => b.kind === 'image')) return
-    void images.show(pic.key, () => bytes(pic.file)).then((o) => { if (o.status === 'failed') { dirty = true; note(`picture ${pic.key}: ${o.error}`) } })
+    const pic = v.picture ?? (first ? v.pictures?.[first.name] : null) ?? def.blank
+    if (!pic || !first) return
+    void images.show(pic.key, () => bytes(pic.file)).then(told(pic.key))
   }
   function persist(): void { if (ready) store.save(def.save(state)) }
 
@@ -186,8 +228,12 @@ export function createShell<S>(def: AppDef<S>, d: ShellDeps) {
       await within(Promise.all([text.idle(), images.idle()]), CALL_MS, d.sleep, null)
       const v = viewNow(), spec = specOf(v), bad = checkPage(spec)
       if (bad.length) note(`page: ${bad.join('; ')}`)
-      const create = async (): Promise<string> => { try { const r = await within(h.createPage(spec), CALL_MS, d.sleep, -1); return r === 0 ? '' : r === -1 ? 'no answer' : (CREATE[r] ?? String(r)) } catch (e) { return short(e) } }
-      const rebuild = async (): Promise<string> => { try { const r = await within(h.rebuildPage(spec), CALL_MS, d.sleep, 'late' as const); return r === true ? '' : r === 'late' ? 'no answer' : 'said no' } catch (e) { return short(e) } }
+      // The app's menu entries go with the page. Entries that break a rule would make the host refuse the whole page, and
+      // the lens would stay black for the sake of a menu: they are left out and the notes say why.
+      const wanted = menuNow(), badMenu = checkMenu(wanted), menu = wanted.length && !badMenu.length ? wanted : undefined
+      if (badMenu.length) note(`menu: ${badMenu.join('; ')}. The page is made without the app's menu entries`)
+      const create = async (): Promise<string> => { try { const r = await within(h.createPage(spec, menu), CALL_MS, d.sleep, -1); return r === 0 ? '' : r === -1 ? 'no answer' : (CREATE[r] ?? String(r)) } catch (e) { return short(e) } }
+      const rebuild = async (): Promise<string> => { try { const r = await within(h.rebuildPage(spec, menu), CALL_MS, d.sleep, 'late' as const); return r === true ? '' : r === 'late' ? 'no answer' : 'said no' } catch (e) { return short(e) } }
       let why = made ? await rebuild() : await create()
       if (why) { const second = made ? await create() : await rebuild(); why = second ? (made ? `rebuild: ${why}, and create: ${second}` : `${why}, and rebuild ${second}`) : '' }
       const ok = !why
@@ -195,8 +241,9 @@ export function createShell<S>(def: AppDef<S>, d: ShellDeps) {
       text.forget(); images.forget()
       if (ok) {
         if (!made) { d.ui.glasses?.(true); if (alone) note('the glasses took the page') }
-        made = true; alone = false; layoutUp = v.layout
-        const box = spec.find((b) => b.kind === 'image'); imageBox = box ? { id: box.id, name: box.name } : null
+        made = true; alone = false; layoutUp = v.layout; menuUp = menuKey(wanted); listUp = listKeyOf(v)
+        const [box, ...more] = spec.filter((b) => b.kind === 'image'); imageBox = box ? { id: box.id, name: box.name } : null
+        moreBoxes.clear(); for (const b of more) moreBoxes.set(b.name, b.id)
         for (const b of spec) if (b.kind === 'text') text.seed(b.id, b.content)
       } else {
         dirty = true                      // the clock tries again every REPAIR_MS
@@ -270,12 +317,12 @@ export function createShell<S>(def: AppDef<S>, d: ShellDeps) {
       await runAlone()
     },
     /** An event from the ring, the glasses or the host. */
-    action(a: Action): void {
+    action(a: Action, index?: number): void {
       switch (a) {
         case 'up': case 'down': case 'tap':
           if (!ready || stopped) return
           acted = true
-          state = def.gesture(state, a, d.now())
+          state = def.gesture(state, a, d.now(), index)
           persist(); show()
           wakeLoop?.()            // a loop that is waiting out a frame's slot looks at the new state now
           return
@@ -292,6 +339,14 @@ export function createShell<S>(def: AppDef<S>, d: ShellDeps) {
         case 'exit': persist(); stopped = true; wakeLoop?.(); return
         default: return
       }
+    },
+    /** The wearer picked one of the app's entries in the glasses' own menu (glasses.ts, connect). The app's menuPick()
+     *  answers it; the state is saved and shown, and when the entries are other ones now, the page is made again. */
+    menu(id: number): void {
+      if (!ready || stopped || !def.menuPick) return
+      acted = true
+      state = def.menuPick(state, id, d.now())
+      persist(); show(); wakeLoop?.()
     },
     /** Something from outside changes the state (a fetch came back): the new state is saved and shown. */
     update(f: (s: S) => S): void {

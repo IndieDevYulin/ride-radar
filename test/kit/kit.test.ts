@@ -18,8 +18,8 @@ test('in an app: every kit file is the one that was copied from the kit\'s home,
 test('the kit is whole: every named file is there, and no kit file imports a file outside the kit', () => {
   assert.deepEqual(checkSource(root), [])
   const files = kitFiles(root) as string[]
-  for (const f of ['KIT.md', 'kit.json', 'src/kit/shell.ts', 'src/kit/transport.ts', 'src/kit/glasses.ts', 'src/kit/events.ts', 'src/kit/layouts.ts', 'src/kit/textw.ts', 'src/kit/timers.ts', 'src/kit/net.ts',
-    'test/kit/fakes.ts', 'test/kit/kit.test.ts', 'scripts/kit/kit-lib.mjs', 'scripts/kit/sync.mjs', 'scripts/kit/check-dist.mjs']) assert.ok(files.includes(f), f)
+  for (const f of ['KIT.md', 'kit.json', 'src/kit/shell.ts', 'src/kit/transport.ts', 'src/kit/glasses.ts', 'src/kit/events.ts', 'src/kit/layouts.ts', 'src/kit/textw.ts', 'src/kit/timers.ts', 'src/kit/net.ts', 'src/kit/ui.css', 'src/kit/ui.ts',
+    'test/kit/fakes.ts', 'test/kit/kit.test.ts', 'test/kit/ui.test.ts', 'scripts/kit/kit-lib.mjs', 'scripts/kit/sync.mjs', 'scripts/kit/check-dist.mjs']) assert.ok(files.includes(f), f)
   assert.ok(files.every((f) => !/(^|\/)(app|run|main)\.ts$/.test(f)), 'nothing of the home app itself is in the kit')
 })
 

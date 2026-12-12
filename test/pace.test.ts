@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test'
 import { page, start, tick } from '../core/app.ts'
 import { LADDER } from '../core/radar.ts'
+import { LADDERS } from '../core/units.ts'
 import { LONGEST_SEC, PACED_SEC, periodSec } from '../src/pace.ts'
 import { recorded } from './load.ts'
 
@@ -11,6 +12,10 @@ describe('paced', () => {
     expect(waits).toEqual([2, 3, 4, 6, 8])
     expect(Object.keys(PACED_SEC).map(Number)).toEqual([...LADDER])
     expect([...waits].sort((a, b) => a - b)).toEqual(waits)
+  })
+  test('a circle in feet or miles waits as the metric circle at its step does: 1,500 ft as 500 m, 4 mi as 8 km', () => {
+    expect(LADDERS.ft.map((r) => periodSec('paced', r))).toEqual([2, 3, 4, 6, 8])
+    expect(periodSec('paced', 457.2, [1600, 1600, 1600])).toBe(5); expect(periodSec('paced', 3218.688, [900, 950, 1000])).toBe(6)
   })
   test('pictures that go through fast leave the wait as it is', () => {
     expect(periodSec('paced', 500, [745, 316, 320, 300, 330])).toBe(2)      // two halves at the 158 ms measured for small pictures

@@ -1,19 +1,22 @@
 {
   "name": "ride-radar",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.4.1",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "test": "bun test",
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/kit/check-dist.mjs",
-    "pack": "node scripts/kit/check-dist.mjs && evenhub pack app.json dist -o ride-radar.ehpk --sdk-ver 0.0.16",
+    "pack": "npm run build && node scripts/kit/check-dist.mjs && evenhub pack app.json dist -o ride-radar.ehpk --sdk-ver 0.0.16",
     "simulate": "evenhub-simulator http://localhost:5240",
     "walk": "node scripts/walk.mjs",
+    "phone": "node scripts/phone.mjs",
     "recorded": "bun scripts/recorded.ts",
     "demo": "bun demo/serve.ts",
-    "artifact": "bun scripts/artifact.ts"
+    "artifact": "bun scripts/artifact.ts",
+    "shots:build": "tsc --noEmit && vite build --mode shots --outDir dist-shots",
+    "shots": "node scripts/shots.mjs"
   },
   "dependencies": {
     "@evenrealities/even_hub_sdk": "0.0.16",
@@ -30,7 +33,10 @@
   "kit": {
     "linksOnly": [
       "https://transitous.org",
-      "https://www.openstreetmap.org"
+      "https://www.openstreetmap.org",
+      "https://github.com",
+      "https://maps.apple.com",
+      "https://www.google.com"
     ]
   }
 }

@@ -9,7 +9,7 @@ const stop = { name: 'S', lat: 37, lon: -122, level: 0 }
 /** a vehicle `north` metres north and `east` metres east of the centre */
 const veh = (id: string, north: number, east = 0, more: Partial<Vehicle> = {}): Vehicle => {
   const lat = 37 + north / 110_540, lon = -122 + east / (111_320 * Math.cos((37 * Math.PI) / 180))
-  return { tripId: id, name: id, mode: 'BUS', lat, lon, frac: 0.5, from: stop, to: stop, etaSec: 60, delaySec: 0, live: true, below: false, state: 'moving', later: [], path: [{ lat: 37, lon: -122 }, { lat, lon }], ...more }
+  return { tripId: id, name: id, mode: 'BUS', lat, lon, frac: 0.5, from: stop, to: stop, etaSec: 60, toAt: 0, delaySec: 0, live: true, below: false, state: 'moving', later: [], path: [{ lat: 37, lon: -122 }, { lat, lon }], ...more }
 }
 
 describe('who is inside the circle', () => {
@@ -35,6 +35,14 @@ describe('the radius widens by itself', () => {
     const r1 = nextRadius(r0, three, C, 1010); expect(r1).toBe(r0) // could be 500 now, but it was picked 10 s ago
     const r2 = nextRadius(r1, three, C, 1030); expect(r2).toEqual({ radiusM: 500, pickedAt: 1030 })
     const r3 = nextRadius(r2, two, C, 1031); expect(r3).toEqual({ radiusM: 1000, pickedAt: 1031 }) // too few inside: now
+  })
+  test('a picked ride sets a floor: the circle never narrows past it at a re-check, and widens at once to hold it', () => {
+    const three = [veh('a', 100), veh('b', 200), veh('c', 300)]
+    const wide = { radiusM: 1000, pickedAt: 1000 }
+    expect(nextRadius(wide, three, C, 1030, 30, LADDER, 700)).toEqual({ radiusM: 1000, pickedAt: 1030 })     // would narrow to 500; the pick at 700 m holds it at the re-check
+    expect(nextRadius(wide, three, C, 1030, 30, LADDER, 400)).toEqual({ radiusM: 500, pickedAt: 1030 })      // a pick inside 500 m lets it narrow
+    expect(nextRadius({ radiusM: 500, pickedAt: 1029 }, three, C, 1030, 30, LADDER, 1500)).toEqual({ radiusM: 2000, pickedAt: 1030 })   // widens at once, not at the re-check
+    expect(nextRadius({ radiusM: 500, pickedAt: 1029 }, three, C, 1030, 30, LADDER, 99_000)).toEqual({ radiusM: 8000, pickedAt: 1030 })  // no wider than the widest step
   })
   test('a clock that jumps back (the replay starts over) picks afresh', () => {
     expect(nextRadius({ radiusM: 4000, pickedAt: 5000 }, [veh('a', 100), veh('b', 200), veh('c', 300)], C, 100)).toEqual({ radiusM: 500, pickedAt: 100 })
@@ -117,5 +125,14 @@ describe('the two places', () => {
         for (const d of s.dots) expect(Math.hypot(d.x - s.cx, d.y - s.cy)).toBeLessThanOrEqual(s.rPx + 0.001)
       }
     }
+  })
+  test('persistent routes and deduplicated stops are extracted from all segments and stay inside the circle', async () => {
+    const { place, segs } = await recorded('powell-market')
+    const t = place.answeredAt + 40, v = vehiclesAt(segs, t), placed = within(v, place.centre, 500)
+    const fromSegs = radarScene(placed, place.centre, 500, null, 12, 'm', segs)
+    const fromPlaced = radarScene(placed, place.centre, 500)
+    expect(fromSegs.tracks.length).toBeGreaterThan(fromPlaced.tracks.length)
+    expect(fromSegs.stops.length).toBeGreaterThan(0)
+    for (const st of fromSegs.stops) expect(Math.hypot(st.x - fromSegs.cx, st.y - fromSegs.cy)).toBeLessThanOrEqual(R_PX - 4)
   })
 })

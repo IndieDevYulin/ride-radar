@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test'
 import { page, start, tick } from '../core/app.ts'
 import { parseSegments } from '../core/trips.ts'
+import { cornerMark } from '../core/words.ts'
 import { PLACES } from '../fixtures/places.ts'
 import { FILES, shippedPath, shippedText } from '../scripts/recorded.ts'
 import { RECORDINGS } from '../src/recordings.ts'
@@ -66,7 +67,7 @@ describe('the recorded source', () => {
   test('a sight is the place at its public point, the answer, and the replay\'s clock', () => {
     const sight = source.sight(T0 + 40_000, { place: 'geary-leavenworth', startedAt: T0 }) as Answer
     expect(sight.kind).toBe('answer'); expect(sight.lap).toBe(0); expect(sight.t).toBe(PLACES[1]!.answeredAt + 40)
-    expect(sight.place).toEqual({ id: 'geary-leavenworth', name: 'Geary & Leavenworth', centre: PLACES[1]!.centre, answeredAt: PLACES[1]!.answeredAt, until: PLACES[1]!.until, source: 'RECORDED' })
+    expect(sight.place).toEqual({ id: 'geary-leavenworth', name: 'Geary & Leavenworth', centre: PLACES[1]!.centre, answeredAt: PLACES[1]!.answeredAt, until: PLACES[1]!.until, source: 'RECORDED', zone: 'America/Los_Angeles' })
     expect(sight.segs.length).toBe(291)
     expect((source.sight(T0 + 50_000, { place: 'geary-leavenworth', startedAt: T0 }) as Answer).segs).toBe(sight.segs)        // read once…
     expect((source.sight(T0 + 50_000, { place: 'powell-market', startedAt: T0 }) as Answer).segs).toBe(sight.segs)            // …for both places
@@ -74,18 +75,19 @@ describe('the recorded source', () => {
   test('a place it does not know is the first place, never nothing', () => {
     expect((source.sight(T0, { place: 'atlantis', startedAt: T0 }) as Answer).place.id).toBe('powell-market')
   })
-  const ageAt = (src: typeof source, place: string) => (sec: number) => { const s = src.sight(T0 + sec * 1000, { place, startedAt: T0 }) as Answer; return page(tick(start(s.place), s.place, s.segs, s.t), s.place, s.segs).texts.at(-1)!.text }
-  test('the lens says RECORDED where the service\'s name would stand, with the age; a replay of three minutes starts over as it would turn OLD', () => {
+  const pageAt = (src: typeof source, place: string) => (sec: number) => { const s = src.sight(T0 + sec * 1000, { place, startedAt: T0 }) as Answer; return page(tick(start(s.place), s.place, s.segs, s.t), s.place, s.segs) }
+  test('the lens says RECORDED where the service\'s name would stand, with the clock time of the answer in its own time zone; a replay of three minutes starts over before it would turn OLD', () => {
     for (const place of ['powell-market', 'geary-leavenworth']) {
-      const age = ageAt(source, place)
-      expect(age(0)).toBe('RECORDED - 0 s old'); expect(age(42)).toBe('RECORDED - 42 s old'); expect(age(100)).toBe('RECORDED - 2 min old')
-      expect(age(179)).toBe('RECORDED - 3 min old'); expect(age(180)).toBe('RECORDED - 0 s old')
-      for (let sec = 0; sec < 400; sec += 7) expect(age(sec).startsWith('OLD')).toBe(false)     // OLD is never seen in 0.1.0: said on the phone page
+      const at = pageAt(source, place)
+      for (const sec of [0, 42, 100, 179, 180]) { const s = source.sight(T0 + sec * 1000, { place, startedAt: T0 }) as Answer; expect(cornerMark(s.place.source, s.place.answeredAt, at(sec).ageSec, s.place.zone)).toBe('RECORDED 11:52am') }     // the picture's corner (0.4.0)
+      for (let sec = 0; sec < 400; sec += 7) { const p = at(sec); expect(p.old).toBe(false); expect(p.texts.map((b) => b.text).join(' ')).not.toMatch(/OLD/) }     // OLD is never seen in this version: said on the phone page
     }
   })
-  test('a longer replay turns to OLD at three minutes (a replay stretched for this test)', async () => {
-    const age = ageAt(recordedSource([{ place: { ...STRETCHED, note: '' }, raw: await rawAnswer(STRETCHED.file) }]), 'stretched')
-    expect(age(179)).toBe('RECORDED - 3 min old'); expect(age(180)).toBe('OLD: RECORDED 3 min'); expect(age(359)).toBe('OLD: RECORDED 6 min'); expect(age(360)).toBe('RECORDED - 0 s old')
+  test('a longer replay turns to OLD at three minutes, said in the picture\'s corner, never in the list (a replay stretched for this test)', async () => {
+    const at = pageAt(recordedSource([{ place: { ...STRETCHED, note: '' }, raw: await rawAnswer(STRETCHED.file) }]), 'stretched')
+    expect(at(179).old).toBe(false); expect(at(180).old).toBe(true); expect(cornerMark('RECORDED', STRETCHED.answeredAt, at(180).ageSec, STRETCHED.zone)).toBe('11:52am, 3 min old')
+    expect(cornerMark('RECORDED', STRETCHED.answeredAt, at(359).ageSec, STRETCHED.zone)).toBe('11:52am, 5 min old'); expect(at(360).old).toBe(false)
+    for (const sec of [180, 250, 359]) expect(at(sec).texts.map((b) => b.text).join('\n')).not.toMatch(/OLD/)
   })
   test('it has nothing to do and nothing to ask: a step changes nothing, on the lens or off it', async () => {
     source.onLens(false)

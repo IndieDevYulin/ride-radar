@@ -63,6 +63,34 @@ test('another layout: the page is rebuilt once with the new view\'s text, nothin
   assert.deepEqual(r.notes, []); assert.deepEqual(r.h.mostAtOnce(), { text: 1, image: 1 })
 })
 
+test('a layout with several image boxes: every box gets the picture the view names for it, one send at a time; a box whose picture stays is not sent again; after the page is made again all are', async () => {
+  // a grid page: three image boxes (the first is `picture`'s), the kit's text layout's boxes around them
+  const grid = (t: Record<string, string>) => [...textLayout(t), { kind: 'image' as const, id: 10, name: 'a', x: 8, y: 40, w: 64, h: 141 }, { kind: 'image' as const, id: 11, name: 'b', x: 8, y: 190, w: 64, h: 60 }, { kind: 'image' as const, id: 12, name: 'c', x: 292, y: 40, w: 64, h: 141 }]
+  const pic = (n: number) => ({ key: `p${n}`, file: `p${n}.png` }), previews: string[] = []
+  const def = toy({ layouts: { side: sideLayout, text: textLayout, grid },
+    view: (s): View => (s.at === 'home' ? { layout: 'side', text: { head: 'Home', caption: 'x', line: 'tap: grid' }, picture: pic(1) }
+      : { layout: 'grid', text: { head: 'Grid', body: `page ${s.n}`, line: 'scroll' }, picture: pic(10 + s.n), pictures: { b: pic(20), c: s.n % 2 ? null : pic(30 + s.n) } }) })
+  const c = fakeClock(), h = fakeHost(c), notes: string[] = []
+  const app = createShell(def, { now: c.now, sleep: c.sleep, local: { read: () => null, write: () => {} }, png: async (file) => new Uint8Array([Number(/\d+/.exec(file)![0])]),
+    ui: { lens: () => {}, preview: (_png, box) => previews.push(box ?? 'first'), note: (s) => notes.push(s), sent: () => {} } })
+  const act = async (...as: Parameters<typeof app.action>[0][]) => { for (const a of as) { app.action(a); await c.run(600) } }
+  app.start(); void app.attach(h.host); await c.run(2000)
+  assert.deepEqual(checkPage(grid({ head: 'h', body: 'b', line: 'l' })), [])
+  await act('tap')                                      // Home → the grid: the page is rebuilt, then three pictures
+  assert.equal(h.of('rebuild').length, 1); assert.deepEqual(h.page.images, { a: 10, b: 20, c: 30 }); assert.equal(h.mostAtOnce().image, 1)
+  const sent = () => h.of('image').map((k) => k.name).join(' ')
+  const before = h.of('image').length
+  await act('down')                                     // page 1: a changes, b stays, c is not named
+  assert.deepEqual(h.page.images, { a: 11, b: 20, c: 30 }, 'a box the view does not name is sent nothing and keeps what it had')
+  assert.equal(h.of('image').length, before + 1, `only the box whose picture changed is sent: ${sent()}`)
+  await act('down')                                     // page 2: a and c change
+  assert.deepEqual(h.page.images, { a: 12, b: 20, c: 32 }); assert.equal(h.of('image').length, before + 3)
+  await act('foreground')                               // the app is in front again: everything is sent again, to every box
+  assert.equal(h.of('image').length, before + 6); assert.deepEqual(h.page.images, { a: 12, b: 20, c: 32 })
+  assert.ok(previews.includes('b') && previews.includes('c') && previews.includes('first'), 'the phone page is told which box a picture is for')
+  assert.deepEqual(notes, []); assert.equal(h.mostAtOnce().image, 1, 'never two pictures on their way at once')
+})
+
 test('a layout change while a picture is on its way waits for it; a quick change there and back ends on the right layout', async () => {
   const r = await started({ ms: { image: 300 } })
   r.app.action('down'); await r.c.run(50)               // picture p1 is on its way…
@@ -162,4 +190,107 @@ test('no bridge at all after the wait: the phone page is told, and runs alone; a
   void r.app.attach(r.h.host); await r.c.run(2000)
   assert.deepEqual(r.glasses, [false, true]); assert.equal(r.h.page.text.caption, 'n = 3'); assert.deepEqual(r.notes, [])
   assert.equal(JSON.parse(r.h.storage['toy.state']!).n, 3, 'and it is saved on the glasses now')
+})
+
+// ---------- the app's entries in the glasses' own menu ----------
+// The toy app's entry says what a pick does now, so it changes with the state: "make it odd" (id 1) while n is even,
+// "make it even" (id 2) while it is odd. "About" (id 9) changes nothing.
+const ODD = { id: 1, name: 'Count: make it odd' }, EVEN = { id: 2, name: 'Count: make it even' }, ABOUT = { id: 9, name: 'About' }
+const withMenu: Partial<AppDef<Toy>> = {
+  menu: (s) => [s.n % 2 === 0 ? ODD : EVEN, ABOUT],
+  menuPick: (s, id) => ((id === 1 && s.n % 2 === 0) || (id === 2 && s.n % 2 !== 0) ? { ...s, woke: null, n: s.n + 1 } : s),
+}
+
+test('menu: the app\'s entries go with the first page and with every page that is made after it; an app without entries sends none', async () => {
+  const r = await started({ def: withMenu })
+  assert.deepEqual(r.h.of('create')[0]!.menu, [ODD, ABOUT]); assert.deepEqual(r.h.page.menu, [ODD, ABOUT])
+  await r.act('tap')                                    // another layout: a rebuild without the entries would take them away
+  assert.equal(r.h.of('rebuild').length, 1); assert.deepEqual(r.h.of('rebuild')[0]!.menu, [ODD, ABOUT]); assert.deepEqual(r.h.page.menu, [ODD, ABOUT])
+  await r.act('back')
+  assert.equal(r.h.of('rebuild').length, 2); assert.deepEqual(r.h.page.menu, [ODD, ABOUT]); assert.deepEqual(r.notes, [])
+  const plain = await started(); await plain.act('tap')
+  assert.deepEqual([...plain.h.of('create'), ...plain.h.of('rebuild')].map((k) => 'menu' in k), [false, false]); assert.equal(plain.h.page.menu, null)
+  const none = await started({ def: { menu: () => [] } })
+  assert.equal('menu' in none.h.of('create')[0]!, false, 'an empty list is sent as no menu at all'); assert.equal(none.h.of('rebuild').length, 0)
+})
+
+test('menu: a pick reaches the app with the entry\'s id; the state is saved and shown; when the entries are other ones now, the page is made again once, with them, and its picture is sent again', async () => {
+  const r = await started({ def: withMenu }), images = r.h.of('image').length
+  r.app.menu(1); await r.c.run(400)
+  assert.equal(r.app.state().n, 1); assert.equal(r.h.storage['toy.state'], '{"n":1,"at":"home"}')
+  assert.equal(r.h.of('rebuild').length, 1); assert.deepEqual(r.h.of('rebuild')[0]!.menu, [EVEN, ABOUT]); assert.deepEqual(r.h.page.menu, [EVEN, ABOUT])
+  assert.equal(r.h.page.text.caption, 'n = 1'); assert.equal(r.h.page.image, 1, 'a rebuilt page has empty image boxes: the picture goes again')
+  assert.equal(r.h.of('image').length, images + 1); assert.equal(r.seen.at(-1)!.text.caption, 'n = 1', 'the phone page is told too')
+  r.app.menu(9); await r.c.run(400)                     // a pick that changes no entry rebuilds nothing
+  assert.equal(r.h.of('rebuild').length, 1); assert.equal(r.app.state().n, 1)
+  r.app.menu(1); await r.c.run(400)                     // a late pick of the entry that is no longer there: the app's own ids make it harmless
+  assert.equal(r.h.of('rebuild').length, 1); assert.equal(r.app.state().n, 1)
+  r.app.menu(77); await r.c.run(400)                    // an id the app never gave
+  assert.equal(r.app.state().n, 1)
+  r.app.menu(2); await r.c.run(400)
+  assert.equal(r.app.state().n, 2); assert.equal(r.h.of('rebuild').length, 2); assert.deepEqual(r.h.page.menu, [ODD, ABOUT])
+  await r.act('down')                                   // the entries follow the state, whatever changed it: here a ring gesture
+  assert.equal(r.app.state().n, 3); assert.equal(r.h.of('rebuild').length, 3); assert.deepEqual(r.h.page.menu, [EVEN, ABOUT])
+  assert.equal(r.h.of('create').length, 1); assert.deepEqual(r.notes, [])
+})
+
+test('menu: the saved state decides the entries: the first page goes up with the start state\'s, and is made again once with the saved state\'s', async () => {
+  const r = await started({ def: withMenu, storage: { 'toy.state': '{"n":3,"at":"home"}' } })
+  assert.deepEqual(r.h.of('create')[0]!.menu, [ODD, ABOUT], 'the first screen does not wait for the saved state')
+  assert.equal(r.h.of('rebuild').length, 1); assert.deepEqual(r.h.page.menu, [EVEN, ABOUT]); assert.equal(r.h.page.text.caption, 'n = 3'); assert.equal(r.h.page.image, 3)
+  await r.c.run(20000)                                  // and it stays: the clock does not make the page again
+  assert.equal(r.h.of('rebuild').length, 1); assert.deepEqual(r.notes, [])
+})
+
+test('menu: entries that break a rule are left out, all of them, and said; the page is made and the lens is not black', async () => {
+  const r = await started({ def: { menu: () => [{ id: 0, name: 'Zero' }, ABOUT] } })
+  assert.equal(r.h.of('create').length, 1); assert.equal('menu' in r.h.of('create')[0]!, false); assert.equal(r.h.page.menu, null)
+  assert.equal(r.h.page.text.head, 'Home'); assert.equal(r.h.page.image, 0)
+  assert.deepEqual(r.notes, ['menu: menu entry "Zero": id 0 is not a whole number from 1 to 4294967295. The page is made without the app\'s menu entries'])
+  await r.c.run(20000)
+  assert.equal(r.h.of('rebuild').length, 0, 'said once, when the page is made: not again at every tick'); assert.equal(r.notes.length, 1)
+  // the fake glasses refuse such a page whole, as the SDK does: had the entries been sent, the lens would be black
+  const refused = Promise.all([r.h.host.createPage(r.h.page.spec!, [{ id: 0, name: 'Zero' }]), r.h.host.rebuildPage(r.h.page.spec!, [ABOUT, ABOUT])])
+  await r.c.run(100)
+  assert.deepEqual(await refused, [1, false])
+})
+
+test('menu: a pick before the saved state is read, after the app has exited, or in an app that answers no picks changes nothing', async () => {
+  const r = rig({ def: withMenu }); r.app.start()
+  r.app.menu(1)                                         // nothing is read yet
+  void r.app.attach(r.h.host); await r.c.run(2000)
+  assert.equal(r.app.state().n, 0); assert.equal(r.h.of('rebuild').length, 0)
+  r.app.action('exit'); r.app.menu(1); await r.c.run(400)
+  assert.equal(r.app.state().n, 0); assert.equal(r.h.of('rebuild').length, 0)
+  const q = await started({ def: { menu: withMenu.menu } })
+  q.app.menu(1); await q.c.run(400)
+  assert.equal(q.app.state().n, 0); assert.equal(q.h.of('rebuild').length, 0); assert.deepEqual(q.notes, [])
+})
+
+test('menu: a pick counts as the user having acted: a state read late from the glasses does not undo it', async () => {
+  // the bridge refuses the first page (glasses not ready), the phone page runs alone, the wearer cannot pick yet; but a
+  // pick that comes through the phone page's own switch uses the same path, and must survive the late read
+  const r = rig({ def: withMenu, storage: { 'toy.state': '{"n":4,"at":"home"}' } })
+  let ready = false
+  r.h.plan.create = () => (ready ? undefined : 1); r.h.plan.rebuild = () => (ready ? undefined : false)
+  r.app.start(); void r.app.attach(r.h.host); await r.c.run(2000)
+  assert.equal(r.app.state().n, 0, 'alone: the browser\'s storage is empty')
+  r.app.menu(1); await r.c.run(400)
+  assert.equal(r.app.state().n, 1)
+  ready = true; for (let i = 0; i < 8; i++) { r.app.tick(); await r.c.run(1000) }
+  assert.equal(r.h.page.spec != null, true, 'the glasses took the page'); assert.equal(r.app.state().n, 1, 'not the 4 that was saved on the glasses')
+  assert.deepEqual(r.h.page.menu, [EVEN, ABOUT])
+})
+
+test('menu: a page that is made again after the host lost it comes with the entries', async () => {
+  const r = await started({ def: withMenu })
+  r.c.asleep(60000); r.app.tick(); await r.c.run(2000)  // the page slept: everything is sent again
+  r.h.page.menu = null                                   // …and say the host has dropped the page and its entries
+  r.app.action('foreground'); await r.c.run(2000)        // sending again alone does not bring entries back: only a page does
+  assert.equal(r.h.page.menu, null)
+  r.h.plan.text = () => false                            // texts are refused from now on: the shell takes the page for lost
+  await r.act('down')                                    // (n = 1: other entries, so a rebuild is due anyway)
+  r.h.plan.text = () => undefined
+  for (let i = 0; i < 12; i++) { r.app.tick(); await r.c.run(1000) }
+  assert.deepEqual(r.h.page.menu, [EVEN, ABOUT]); assert.match(r.h.page.text.caption ?? '', /^n = 1/)
 })

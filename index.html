@@ -6,122 +6,464 @@
     <meta name="color-scheme" content="dark" />
     <title>Ride Radar</title>
     <style>
-      /* The phone page: one dark column. The only green is what the glasses show. */
-      :root { color-scheme: dark; --bg: #111416; --panel: #191d20; --line: #2b3237; --text: #e2e6e8; --muted: #8d989e; --lens: #6ff0a0; --accent: #e3a94b; --warn: #e88a6f; }
+      /* Ride Radar phone page: warm matte charcoal Even mobile aesthetic (src/kit/ui.css).
+         Restrained sage green (--ev-status-ok) marks LIVE / connected and radar dots;
+         warm amber (--ev-status-warn) marks RECORDED, OLD, and alerts. */
+      :root { color-scheme: dark; }
       * { box-sizing: border-box; }
-      html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-        touch-action: manipulation; -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
-      main { padding: 18px 14px 48px; max-width: 560px; margin: 0 auto; display: grid; gap: 14px; }
-      h1 { font-size: 20px; margin: 0; font-weight: 650; }
-      h2 { font-size: 13px; margin: 0 0 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
-      p { margin: 0 0 8px; }
-      .muted { color: var(--muted); font-size: 13px; }
-      .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
-      .banner { border-left: 4px solid var(--warn); }
-      .banner p { margin: 0; }
-      .lensframe { position: relative; width: 100%; background: #000; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-      .lens { position: absolute; left: 0; top: 0; width: 576px; height: 288px; transform-origin: 0 0; color: var(--lens); font: 500 19px/27px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
-      .lens canvas { position: absolute; left: 0; top: 0; width: 288px; height: 288px; image-rendering: pixelated; }
-      .lens div { position: absolute; overflow: hidden; white-space: pre; }
-      .key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--muted); margin: 8px 0 0; }
-      .key b { color: var(--lens); font-weight: 600; }
-      .places { display: grid; gap: 8px; margin: 0 0 4px; }
-      button { font: 600 14px/1.35 inherit; color: var(--text); background: #262c31; border: 1px solid #3a434a; border-radius: 8px; padding: 10px 12px; text-align: left; }
-      button .small { display: block; font-weight: 400; font-size: 13px; color: var(--muted); }
-      button[aria-pressed="true"] { border-color: var(--accent); background: #2b2a24; }
-      button[aria-pressed="true"] .name { color: var(--accent); }
-      ul { margin: 0; padding-left: 18px; }
-      li { margin-bottom: 6px; }
-      .url { -webkit-user-select: all; user-select: all; overflow-wrap: anywhere; color: var(--accent); }
-      #self { overflow-wrap: anywhere; }
-      details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-      pre { background: #0c0e10; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; min-height: 2.5em; }
+      html, body {
+        margin: 0; height: 100%;
+        background: var(--ev-bg, #1f1f1f);
+        color: var(--ev-text, #ededed);
+        font: 15px/1.45 var(--ev-font, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif);
+        -webkit-font-smoothing: antialiased;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: manipulation; -webkit-text-size-adjust: 100%; overscroll-behavior: none;
+      }
+      button:focus-visible { outline: 2px solid var(--ev-text, #ededed); outline-offset: 2px; }
+      .app {
+        position: relative; height: 100%; max-width: 540px; margin: 0 auto;
+        display: flex; flex-direction: column; overflow: hidden;
+        background: var(--ev-bg, #1f1f1f);
+      }
+      /* ---- top bar, radar, and monochrome filter chips */
+      .p-top {
+        flex: none;
+        border-bottom: 1px solid var(--ev-divider);
+        background: var(--ev-bg);
+      }
+      .p-status {
+        display: flex; align-items: center; gap: 10px;
+        padding: calc(10px + env(safe-area-inset-top)) 10px 4px 16px;
+      }
+      .where { margin-right: auto; min-width: 0; }
+      .place {
+        font-weight: 500; font-size: 18px; line-height: 1.25; letter-spacing: -0.01em;
+        color: var(--ev-text);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .status-meta {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+        margin-top: 3px; font-size: 12.5px; color: var(--ev-text-secondary);
+      }
+      .status-pill {
+        display: inline-flex; align-items: center; gap: 5px;
+        font-size: 11.5px; font-weight: 500; letter-spacing: 0.03em;
+        color: var(--ev-text-secondary); white-space: nowrap;
+      }
+      .status-pill.live { color: var(--ev-status-ok); }
+      .status-pill.live::before {
+        content: ""; width: 6px; height: 6px; border-radius: 50%;
+        background: var(--ev-status-ok);
+      }
+      .status-pill.amber { color: var(--ev-status-warn); }
+      .status-pill.ok { color: var(--ev-text-secondary); }
+      .status-pill.ok::before {
+        content: ""; width: 6px; height: 6px; border-radius: 50%;
+        background: var(--ev-status-ok);
+      }
+      .status-pill.ok.off::before {
+        background: transparent; border: 1.5px solid var(--ev-text-muted);
+      }
+      #p-radar {
+        display: block; margin: 2px auto 0; width: 300px; height: 300px;
+        cursor: pointer; touch-action: manipulation;
+      }
+      .p-tabs-wrap { padding: 6px 16px 8px; }
+      #chips.ev-chips { padding: 0 16px 12px; gap: 6px; }
+      #chips.ev-chips[hidden] { display: none; }
+      #chips.ev-chips button {
+        flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
+        min-height: 32px; padding: 5px 12px;
+        border: 1px solid var(--ev-divider); border-radius: 9px;
+        background: #262626; color: #a8a8a8;
+        font: 500 13px/1 var(--ev-font); white-space: nowrap; cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+      }
+      #chips.ev-chips button .n { color: var(--ev-text-muted); font-weight: 400; }
+      #chips.ev-chips button[aria-pressed="true"] {
+        background: #eaeaea; border-color: #eaeaea; color: var(--ev-btn-primary-fg);
+      }
+      #chips.ev-chips button[aria-pressed="true"] .n { color: #525252; }
+      #chips.ev-chips .sep {
+        flex: none; width: 1px; height: 18px; background: var(--ev-divider); margin: 0 2px;
+      }
+      /* ---- ride list */
+      .p-body {
+        flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        padding: 0 16px calc(24px + env(safe-area-inset-bottom));
+      }
+      .p-old, .p-note {
+        margin: 12px 0 0; padding: 12px 14px;
+        background: var(--ev-surface);
+        border: 1px solid rgba(224, 180, 92, 0.35);
+        border-radius: var(--ev-radius-card);
+        font-size: 13.5px; color: var(--ev-text-secondary);
+      }
+      .p-old b, .p-note { color: var(--ev-status-warn); }
+      .p-old b { margin-right: 6px; }
+      .p-count {
+        display: flex; align-items: center; gap: 8px;
+        padding: 12px 2px 8px; font-size: 13px; color: var(--ev-text-secondary);
+        min-height: 40px;
+      }
+      .p-count .count-text {
+        flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden;
+      }
+      .p-count b {
+        color: var(--ev-text); font-weight: 500;
+        min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .p-count span { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .p-count button {
+        margin-left: auto; flex: 0 0 auto;
+        min-height: 32px; padding: 4px 12px;
+        border: 1px solid var(--ev-border); border-radius: 999px;
+        background: var(--ev-surface); color: var(--ev-text);
+        font: inherit; font-size: 12.5px; cursor: pointer;
+      }
+      .p-count button.icon-action {
+        width: 34px; height: 34px; min-height: 34px; padding: 0;
+        display: inline-flex; align-items: center; justify-content: center;
+        border-radius: 9px;
+      }
+      .p-count button.icon-action:active { background: var(--ev-surface-active); }
+      #p-list { list-style: none; margin: 0; padding: 0; }
+      #p-list:empty { display: none; }
+      #p-routes, #p-stations { list-style: none; margin: 0; padding: 0; }
+      #p-routes:empty, #p-stations:empty { display: none; }
+      #p-routes > li, #p-stations > li {
+        padding: 12px 14px; min-height: 56px; cursor: pointer;
+        transition: background-color 120ms ease;
+      }
+      #p-routes > li + li, #p-stations > li + li { border-top: 1px solid var(--ev-divider); }
+      #p-routes > li.picked, #p-stations > li.picked {
+        background: var(--ev-surface-active);
+        box-shadow: inset 2px 0 0 var(--ev-text);
+      }
+      .station-head { display: flex; align-items: center; gap: 12px; }
+      .station-head .dist {
+        flex: none; text-align: right; font-variant-numeric: tabular-nums;
+        white-space: nowrap; font-size: 14px; color: var(--ev-text);
+      }
+      .station-actions {
+        display: flex; gap: 8px;
+        margin-top: 10px; padding-top: 10px;
+        border-top: 1px solid var(--ev-divider); cursor: default;
+      }
+      .station-actions > * {
+        flex: 1 1 0;
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        height: 40px; min-height: 40px; padding: 0 12px;
+        border-radius: 10px; font: 500 14px/1 var(--ev-font);
+        text-decoration: none; cursor: pointer; white-space: nowrap;
+        transition: opacity 120ms ease, background-color 120ms ease;
+      }
+      .station-actions > *:active { opacity: 0.85; }
+      .station-btn-sec {
+        background: var(--ev-surface-active);
+        border: 1px solid var(--ev-border);
+        color: var(--ev-text);
+      }
+      .station-btn-pri {
+        background: #eaeaea;
+        border: 1px solid #eaeaea;
+        color: var(--ev-btn-primary-fg);
+      }
+      .pin-badge {
+        display: inline-block; font-size: 11px; font-weight: 500;
+        color: var(--ev-status-ok); border: 1px solid rgba(79, 168, 102, 0.45);
+        border-radius: 999px; padding: 0 7px; margin-left: 6px; vertical-align: 1px;
+      }
+      .ev-empty-row {
+        padding: 16px 14px; font-size: 14px; color: var(--ev-text-secondary); cursor: default;
+      }
+      #p-list > li {
+        display: grid; grid-template-columns: 20px minmax(0, 1fr) auto;
+        gap: 2px 10px; padding: 12px 14px;
+        cursor: pointer; min-height: 56px;
+        transition: background-color 120ms ease;
+      }
+      #p-list > li + li { border-top: 1px solid var(--ev-divider); }
+      #p-list > li.picked {
+        background: var(--ev-surface-active);
+        box-shadow: inset 2px 0 0 var(--ev-text);
+      }
+      #p-list .shape {
+        grid-row: 1 / span 2; align-self: start; margin-top: 3px;
+        color: var(--ev-status-ok);
+      }
+      #p-list .shape svg.dim { opacity: 0.65; }
+      #p-list .main {
+        min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        font-size: 15px; color: var(--ev-text);
+      }
+      #p-list .main b { font-weight: 600; margin-right: 6px; }
+      #p-list .main .to { color: var(--ev-text-secondary); }
+      #p-list .dist {
+        text-align: right; font-variant-numeric: tabular-nums;
+        white-space: nowrap; font-size: 14px; color: var(--ev-text);
+      }
+      #p-list .sub {
+        font-size: 12.5px; color: var(--ev-text-secondary);
+        min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      #p-list .sub .late { color: var(--ev-status-warn); }
+      #p-list .mark {
+        text-align: right; font-size: 11px; color: var(--ev-text-muted); white-space: nowrap;
+      }
+      #p-list .mark svg { vertical-align: -2px; margin-right: 3px; }
+      #p-list .more {
+        grid-column: 2 / span 2; margin-top: 8px; padding: 10px 0 2px;
+        border-top: 1px solid var(--ev-divider);
+        font-size: 13px; color: var(--ev-text-secondary); cursor: default;
+      }
+      #p-list .more ol { list-style: none; margin: 0 0 8px; padding: 0; }
+      #p-list .more ol li { display: flex; gap: 8px; padding: 3px 0; color: var(--ev-text); }
+      #p-list .more ol li .when {
+        margin-left: auto; color: var(--ev-text-secondary);
+        font-variant-numeric: tabular-nums; white-space: nowrap;
+      }
+      #p-list .more ol li::before {
+        content: ""; flex: none; width: 7px; height: 7px; margin-top: 6px;
+        border-radius: 50%; border: 1.5px solid var(--ev-text-muted);
+      }
+      #p-list .more ol li:first-child::before {
+        background: var(--ev-text); border-color: var(--ev-text);
+      }
+      #p-list .more .yours {
+        font-size: 11px; font-weight: 500; color: var(--ev-text);
+        border: 1px solid var(--ev-border); border-radius: 999px;
+        padding: 0 6px; margin-left: 4px;
+      }
+      #p-list .more .note { font-size: 12.5px; color: var(--ev-text-secondary); }
+      .p-empty {
+        margin: 12px 0; font-size: 14px; color: var(--ev-text-secondary);
+      }
+      .p-empty button {
+        display: block; margin-top: 12px;
+        min-height: 40px; padding: 8px 16px; border: 0; border-radius: var(--ev-radius-btn);
+        background: var(--ev-btn-primary-bg); color: var(--ev-btn-primary-fg);
+        font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
+      }
+      .foot {
+        margin: 16px 2px 8px; padding: 0;
+        font-size: 12.5px; line-height: 1.45; color: var(--ev-text-muted);
+      }
+      /* ---- settings sheet */
+      .sheet-head {
+        display: flex; align-items: center; justify-content: space-between;
+        margin-bottom: 12px;
+      }
+      .sheet-head h2 {
+        margin: 0; font-size: 18px; font-weight: 500; letter-spacing: -0.01em;
+        color: var(--ev-text);
+      }
+      .banner {
+        font-size: 13.5px; line-height: 1.45; color: var(--ev-text-secondary);
+        border-left: 2px solid var(--ev-status-ok);
+      }
+      .banner b { color: var(--ev-text); }
+      .radii {
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+        padding: 4px; border-radius: 10px;
+        background: var(--ev-surface-recessed); border: 1px solid var(--ev-divider);
+      }
+      .radii button {
+        min-height: 38px; padding: 6px 4px; border: 0; border-radius: 7px;
+        background: transparent; color: var(--ev-text-secondary);
+        font: inherit; font-size: 13.5px; cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease;
+      }
+      .radii button[aria-pressed="true"] {
+        background: var(--ev-surface-active); color: var(--ev-text);
+      }
+      .pinrow { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+      .places { display: flex; flex-direction: column; }
+      .places button .small {
+        display: block; font-weight: 400; font-size: 12.5px; color: var(--ev-text-secondary);
+      }
+      .places button[aria-pressed="true"] { background: var(--ev-surface-active); }
+      .places button[aria-pressed="true"] .name { color: var(--ev-status-warn); }
+      #pin-stops { margin-top: 8px; }
+      #pin-stops:empty { display: none; }
+      .info-list { margin: 0; padding-left: 18px; }
+      .info-list li { margin-bottom: 8px; font-size: 13.5px; line-height: 1.45; color: var(--ev-text-secondary); }
+      .info-list li:last-child { margin-bottom: 0; }
+      .info-list b { color: var(--ev-text); font-weight: 500; }
+      .url { -webkit-user-select: all; user-select: all; overflow-wrap: anywhere; color: var(--ev-text); }
+      .status-lines div { font-size: 12.5px; color: var(--ev-text-secondary); overflow-wrap: anywhere; margin-bottom: 4px; }
+      pre {
+        background: var(--ev-surface-recessed); color: var(--ev-text-secondary);
+        border: 1px solid var(--ev-divider); border-radius: 8px; padding: 10px;
+        font: 11px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap;
+        overflow-wrap: anywhere; margin: 8px 0 0; min-height: 2.5em;
+      }
+      .sheet-details { margin-top: 16px; }
     </style>
   </head>
   <body>
-    <main>
-      <header>
-        <h1>Ride Radar</h1>
-        <div class="muted" id="mode">starting</div>
+    <div class="app">
+      <header class="p-top">
+        <div class="p-status">
+          <div class="where">
+            <div class="place" id="p-place">Ride Radar</div>
+            <div class="status-meta">
+              <span class="status-pill live" id="p-mark">LIVE</span>
+              <span class="status-pill" id="p-asof">starting</span>
+              <span class="status-pill ok" id="p-glasses">Starting</span>
+            </div>
+          </div>
+          <button class="ev-icon-btn" id="gear" aria-label="Settings"></button>
+        </div>
+        <canvas id="p-radar" width="300" height="300" aria-label="The radar, north up, you at the cross. Touch a ride or its name to pick it"></canvas>
+        <div class="p-tabs-wrap">
+          <div class="ev-seg ev-seg-full" id="p-tabs" role="tablist" aria-label="View">
+            <button type="button" role="tab" data-tab="rides" aria-selected="true">Rides</button>
+            <button type="button" role="tab" data-tab="routes" aria-selected="false">Routes</button>
+            <button type="button" role="tab" data-tab="stations" aria-selected="false">Stations</button>
+          </div>
+        </div>
+        <div class="ev-chips" id="chips" role="group" aria-label="Show only these lines"></div>
       </header>
+      <div class="p-body" id="p-body">
+        <div class="p-note" id="p-note" hidden></div>
+        <div class="p-old" id="p-old" hidden></div>
+        <section id="tab-rides">
+          <div class="p-count" id="p-count"></div>
+          <ul class="ev-card" id="p-list"></ul>
+          <div class="ev-card ev-card-pad p-empty" id="p-empty" hidden></div>
+        </section>
+        <section id="tab-routes" hidden>
+          <div class="p-count" id="p-routes-count"></div>
+          <ul class="ev-card" id="p-routes"></ul>
+        </section>
+        <section id="tab-stations" hidden>
+          <div class="p-count" id="p-stations-count"></div>
+          <ul class="ev-card" id="p-stations"></ul>
+        </section>
+        <p class="foot">Live: the rides near your phone's position (or near a place you pinned), from Transitous. Every position is an estimate. Settings has how to test, the sources and your data.</p>
+      </div>
 
-      <section class="panel banner">
-        <p><b>RECORDED, not live.</b> Version 0.1.0 replays one answer that the Transitous service gave for San Francisco on 8 December 2026, just before noon Pacific time. The app asks no server anything, and it does not ask for your position. The glasses say RECORDED too: in the corner of the radar and in the bottom line.</p>
-      </section>
+      <div class="ev-sheet" id="sheet-settings" role="dialog" aria-label="Settings" aria-hidden="true" hidden>
+        <div class="ev-sheet-panel">
+          <div class="sheet-head">
+            <h2>Settings</h2>
+            <button class="ev-icon-btn" data-close aria-label="Close settings"></button>
+          </div>
+          <div class="ev-card ev-card-pad banner">
+            <b>LIVE.</b> Version 0.4.1 asks the Transitous service for the rides near your phone's position (or near a place you pinned), while the glasses show Ride Radar: once, then again about every three minutes, or sooner when you have moved, never twice within two minutes. Each request names the app and its public source, <span class="url">https://github.com/IndieDevYulin/ride-radar</span> .
+          </div>
 
-      <section class="panel">
-        <h2>On your glasses now</h2>
-        <div class="lensframe" id="frame"><div class="lens" id="lens"><canvas id="radar" width="288" height="288"></canvas></div></div>
-        <p class="muted" style="margin: 8px 0 0">A preview: the radar as it is sent, the words in this phone's font. The glasses use their own font.</p>
-        <div class="key"><span><b>&#9679;</b> bus</span><span><b>&#9632;</b> tram or cable car</span><span><b>&#9675;</b> train</span><span><b>&#9670;</b> ferry</span><span>hollow = timetable only, no live delay</span><span><b>+</b> you; north is up</span></div>
-        <p class="muted" id="pace" style="margin: 8px 0 0"></p>
-      </section>
+          <span class="ev-section-label">Distances</span>
+          <div class="ev-seg ev-seg-full" id="units"></div>
+          <p class="ev-caption">The glasses follow at once. The same switch is in the glasses' own menu (tap, then hold): "Units: use meters" or "Units: use feet". Your choice is kept.</p>
 
-      <section class="panel">
-        <h2>Where you stand</h2>
-        <div class="places" id="places"></div>
-        <p class="muted" style="margin: 6px 0 0">Two public street corners in San Francisco, six blocks apart, inside the same recorded answer. A tap starts the replay there from its first second. The replay is three minutes long and then starts over.</p>
-      </section>
+          <span class="ev-section-label">Radius</span>
+          <div class="radii" id="radii"></div>
+          <p class="ev-caption">Auto widens the circle where fewer than three rides are near and narrows it again when more come. A fixed radius keeps its size, and Transitous is asked for a box that covers it. In the glasses' own menu (tap, then hold), pick "Radius: ..." to open the radius picker on the lens (scroll with the ring, tap to set, double tap to cancel). Your choice is kept.</p>
 
-      <section class="panel">
-        <h2>What it does</h2>
-        <ul>
-          <li><b>Every bus, tram and train near you is a dot</b> on a radar with north at the top. You are the cross in the middle. Beside it: how many are near, and the nearest four with their distance and next stop.</li>
-          <li><b>The circle widens by itself.</b> It is the smallest of 500 m, 1 km, 2 km, 4 km and 8 km that holds at least three vehicles. The top line shows its radius, and the dashed ring is half of it.</li>
-          <li><b>A dot is an estimate, never a GPS fix.</b> The data says when a vehicle leaves one stop and reaches the next, and the path between them. The dot is put on that path by the clock. The glasses say so: "estimated" in the count, "Dots = timetable + delay", and EST. in the radar.</li>
-          <li><b>The age of the answer is always the bottom line.</b> From three minutes on it reads "OLD".</li>
-          <li><b>North is up, always.</b> The radar does not turn with your head: the glasses have no compass. Each row names the vehicle's next stop, which tells you which way it is going.</li>
-        </ul>
-      </section>
+          <span class="ev-section-label">Layers</span>
+          <div class="ev-card" id="layers"></div>
+          <p class="ev-caption">Show or hide vehicles, stops, and routes on the radar. The glasses follow at once. The same toggles are in the glasses' own menu ("Layers: ..."). Your choice is kept.</p>
 
-      <section class="panel">
-        <h2>How to test</h2>
-        <ul>
-          <li><b>Nothing to set up.</b> No account, no key, no permission. Open Ride Radar from the glasses menu. The first screen has its words at once, and the radar picture follows within a few seconds.</li>
-          <li><b>Scroll down</b> (ring or touchpad): a ring appears around the nearest vehicle and "&gt;" marks its row. Scroll again for the next one. After the last row the pick lets go. <b>Scroll up</b> goes the other way.</li>
-          <li><b>Tap</b> opens the picked vehicle (or the nearest one): its line and kind, next stop and wait, the stop after, whether it is late, and where the estimate puts it. Scroll steps to the next vehicle. <b>Tap again</b>, or double tap, goes back to the list.</li>
-          <li><b>Double tap on the radar</b> opens the system's exit dialog.</li>
-          <li><b>The picture moves by itself.</b> At 500 m a new radar picture is sent every 2 seconds, less often when the circle is wider. The words follow each second.</li>
-          <li><b>To see the circle widen:</b> choose Geary &amp; Leavenworth on this page. Few vehicles pass there. About 1 minute 26 seconds into the replay fewer than three are within 500 m, and the circle widens to 1 km by itself. One minute later it is back at 500 m. At Powell &amp; Market it stays at 500 m.</li>
-          <li><b>"OLD" cannot really be seen in this version.</b> The recorded answer is three minutes long, and the replay starts over just as it would turn old. At most the bottom line reads "OLD: RECORDED 3 min" for the last second.</li>
-          <li><b>With the simulator or a browser,</b> the page's address can name the place and the second of the replay to start at: <span class="url">?place=geary-leavenworth&amp;t=80</span> or <span class="url">?place=powell-market&amp;t=170</span>.</li>
-          <li><b>Phone locked.</b> A page inside the Even app may stop while the phone is locked. The radar then stands still, and its bottom line no longer counts. When the phone is unlocked the app goes to the present moment of the recording at once and sends everything again.</li>
-          <li><b>What you will not see in this version:</b> your own surroundings. It stands at the two recorded corners only, and it shows nothing wider than 1 km: the recorded answer covers about 1.5 km around Powell and Market.</li>
-        </ul>
-      </section>
+          <span class="ev-section-label">Maps</span>
+          <div class="ev-seg ev-seg-full" id="maps-app"></div>
+          <p class="ev-caption">Map app opened when you tap Walk on a nearby station. Your choice is kept on this phone.</p>
 
-      <section class="panel">
-        <h2>Where the data comes from</h2>
-        <ul>
-          <li><b>Transitous</b>, a community-run service that brings together the timetables and live delays that transit operators publish. The recording is its answer of 8 December 2026 to "which trips touch this area in the next minutes". Its sources, operator by operator: <span class="url">https://transitous.org/sources/</span></li>
-          <li><b>In the recording:</b> SFMTA (Muni buses, streetcars and cable cars) with 123 of its 148 trips, then BART, Golden Gate Transit, AC Transit, SamTrans, San Francisco Bay Ferry and a few regional coaches.</li>
-          <li><b>Map data:</b> the paths between stops in Transitous's answers can come from OpenStreetMap. &copy; OpenStreetMap contributors: <span class="url">https://www.openstreetmap.org/copyright</span></li>
-          <li><b>How fresh:</b> not at all in this version. A live version would ask Transitous once for the next five minutes, move the dots from that answer, and ask again when it is about three minutes old: at most 30 requests an hour from one wearer, and none while the app is not on the glasses. Only after Transitous has agreed to that.</li>
-          <li>Picture compression: fflate by Arjun Barrett, MIT licence.</li>
-        </ul>
-      </section>
+          <section id="centre" hidden>
+            <span class="ev-section-label">Center</span>
+            <div class="ev-card ev-card-pad">
+              <div id="centre-now" style="font-size: 14px; color: var(--ev-text-secondary);">Centered on you: your phone's position.</div>
+              <div class="pinrow">
+                <button class="ev-btn ev-btn-primary ev-btn-sm" id="pin-here">Pin where I am now</button>
+                <button class="ev-btn ev-btn-ghost ev-btn-sm" id="pin-me">Center on me</button>
+              </div>
+              <input class="ev-input" id="pin-find" type="search" placeholder="Find a stop in this answer" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Find a stop to pin">
+              <div class="ev-card places" id="pin-stops"></div>
+            </div>
+            <p class="ev-caption">Pin the radar to a stop or a hub, or to where you stand now: distances and "At pin's stop in 4 min" then count from there, and the glasses' top line says "Near" and its name. While a pin is set, Ride Radar does not ask your phone for its position. The pin is kept on this phone only. "Center on me" is in the glasses' own menu too.</p>
+          </section>
 
-      <section class="panel">
-        <h2>Ride Radar and your data</h2>
-        <ul>
-          <li><b>Ride Radar collects nothing about you.</b> No account, no sign-in, no analytics, no advertising, no crash reports. Its developer runs no server.</li>
-          <li><b>Nothing leaves your phone.</b> This version makes no network request: everything it shows is inside the app.</li>
-          <li><b>What stays on your phone:</b> which of the two places you chose, and which vehicle you had picked. The Even app keeps this for Ride Radar only.</li>
-          <li><b>Permissions:</b> none. No location, no network, no microphone, no camera.</li>
-        </ul>
-      </section>
+          <section id="where" hidden>
+            <span class="ev-section-label">Where you stand</span>
+            <div class="ev-card places" id="places"></div>
+            <p class="ev-caption">Public street corners inside a recording. A touch starts the replay there from its first second.</p>
+          </section>
 
-      <section class="panel">
-        <details>
-          <summary>Status for testing</summary>
-          <div class="muted" id="event" style="margin-top: 8px">last event: none</div>
-          <div class="muted" id="clock">clock: no ticks yet</div>
-          <div class="muted" id="self">this page: not read yet</div>
-          <pre id="sends">radar pictures sent: none yet</pre>
-          <pre id="notes"></pre>
-        </details>
-      </section>
-    </main>
+          <div class="sheet-details">
+            <details class="ev-details">
+              <summary>About the data</summary>
+              <div class="ev-details-body">
+                <ul class="info-list">
+                  <li><b>Every position is an estimate.</b> The data says when a ride leaves one stop and reaches the next, and the path between. The dot is put on that path by the clock, with the operator's reported delay. It is never a GPS fix.</li>
+                  <li><b>Hollow, and a step dimmer: scheduled, not tracked.</b> No live delay is reported for that ride, so it runs on the timetable alone. The glasses add "?" to its distance.</li>
+                  <li><b>Coming to you first.</b> Rides that will reach a stop within a quarter mile of you are at the top of the list, with when ("At your stop in 4 min"). Rides that have passed you are at the bottom, marked "passed".</li>
+                  <li><b>Stale data is marked clearly.</b> A new answer is asked before three minutes. If it does not come, from three minutes on the lower-left corner says how old the answer is ("12:25pm, 4 min old"), the dots stop, and the line under the list says when the next try is ("No update. Retry 12:31pm"). After a failed try the wait doubles: 2, 4, 8, then 16 minutes.</li>
+                  <li><b>The data names stops, not destinations.</b> A row shows the next stop; an opened row, the stops after it and their times.</li>
+                  <li><b>A filter shows only some lines,</b> here and on the glasses. It is not kept: the next start shows every ride again.</li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="ev-details">
+              <summary>How to test</summary>
+              <div class="ev-details-body">
+                <ul class="info-list">
+                  <li><b>Anywhere Transitous covers.</b> It gathers the timetables of transit operators in many cities and countries. Where it has no data, or nothing runs near you, the glasses say "No rides within 4 mi" (or 8 km) under the list.</li>
+                  <li><b>Allow location for Ride Radar</b> when the Even app asks. Without a position nothing is asked, and the glasses say so. No account, no key. Open Ride Radar from the glasses' menu.</li>
+                  <li><b>What the glasses say before the rides:</b> "Waiting for your position from the phone", then "Asking Transitous for rides near you". With no connection: "Cannot load transit data. Check phone internet connection." and the time of the next try. Where nothing moves: "No rides within 4 mi" (or 8 km) under the list.</li>
+                  <li><b>On the glasses: scroll</b> (ring or touchpad) moves the pick through the rides, and a "*" marks its row. <b>Tap</b> opens the picked ride: whose stop it is, its next stop, whether it is tracked, and where it is in street words ("on Market, Powell &gt; 4th"). <b>Tap again</b>, or double tap, goes back. <b>Double tap on the radar</b> opens the system's exit dialog.</li>
+                  <li><b>Here:</b> touch a ride on the radar to pick it, touch a row to open it, touch a line's chip to show only that line. The glasses follow each at once.</li>
+                  <li><b>The circle widens by itself</b> where fewer than three rides are within 1,500 ft, and narrows again when more come. A picked ride keeps the circle wide enough to hold it. <b>Or choose a radius</b> above, or in the glasses' own menu (tap, then hold): "Radius: 1 mi" and so on, and "Radius: auto" to go back.</li>
+                  <li><b>Pin the radar</b> under Center, above: find a stop of this answer by name, or pin where you stand. The glasses' top line then says "Near" and the stop ("Near Geary/Powell"), the list counts "near pin", and an opened ride says "At pin's stop in 4 min". The glasses' menu has "Center on me" while a pin is set.</li>
+                  <li><b>Nothing is asked without the glasses,</b> or after the app exits: the line under the list then says "Paused". In a browser alone the page waits for the glasses. The address can name the unit and the lines: <span class="url">?unit=m</span> <span class="url">?filter=38,38R</span>.</li>
+                  <li><b>Phone locked.</b> Live updates keep running while the glasses hold Ride Radar, even when the phone is locked in a pocket (as long as the Even app stays running). If iOS suspends the web view, the time in the radar's corner stays true; when the phone is unlocked, the app asks again if the answer is old and sends everything again.</li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="ev-details">
+              <summary>Where the data comes from</summary>
+              <div class="ev-details-body">
+                <ul class="info-list">
+                  <li><b>Transitous</b>, a community-run service that brings together the timetables and live delays that transit operators publish. Its sources, operator by operator: <span class="url">https://transitous.org/sources/</span></li>
+                  <li><b>Map data:</b> the paths between stops can come from OpenStreetMap. &copy; OpenStreetMap contributors: <span class="url">https://www.openstreetmap.org/copyright</span></li>
+                  <li>Picture compression: fflate by Arjun Barrett, MIT licence.</li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="ev-details">
+              <summary>Ride Radar and your data</summary>
+              <div class="ev-details-body">
+                <ul class="info-list">
+                  <li><b>Ride Radar collects nothing about you.</b> No account, no sign-in, no analytics, no advertising, no crash reports. Its developer runs no server.</li>
+                  <li><b>What leaves your phone:</b> requests to Transitous (api.transitous.org) and nowhere else. Each one carries a box of about 2 km (larger where few rides are near) and a span of five minutes. The box is centred on a point of a 100 m grid near you, not on your exact position, so Transitous learns only roughly where you are when you ask. Nothing else is sent: no name, no account, no device id.</li>
+                  <li><b>While a pin is set</b> the box is centred on the pinned place (on the same 100 m grid), and your phone's position is not read at all.</li>
+                  <li><b>What stays on your phone:</b> which ride you had picked, feet or meters, the radius you chose, the layers you enabled, and the place you pinned, if any: its name and position. Your own position is not kept. The Even app keeps this for Ride Radar only, and it is never sent anywhere.</li>
+                  <li><b>Permissions:</b> location (your position, read while the glasses show Ride Radar and no pin is set) and network (Transitous only). No microphone, no camera.</li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="ev-details">
+              <summary>Status for testing</summary>
+              <div class="ev-details-body status-lines">
+                <div id="mode">starting</div>
+                <div id="event">last event: none</div>
+                <div id="clock">clock: no ticks yet</div>
+                <div id="menu">entry in the glasses' menu now: not known yet</div>
+                <div id="self">this page: not read yet</div>
+                <pre id="sends">radar pictures sent: none yet</pre>
+                <pre id="notes"></pre>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
